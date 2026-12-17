@@ -1,0 +1,31 @@
+{
+  "name": "hustly-space-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hustly Space — Brand Landing Page & Operational Platform (IP Anti-Clone, Role-Gap Smart Matching, Hosted Track Submissions & COI-Aware Judge Auto-Balancer)",
+  "scripts": {
+    "predev": "node scripts/extract-sky.mjs",
+    "dev": "next dev --turbopack",
+    "prebuild": "node scripts/extract-sky.mjs",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "15.1.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "autoprefixer": "^10.4.20",
+    "eslint": "^8.57.1",
+    "eslint-config-next": "15.1.7",
+    "postcss": "^8.5.1",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3"
+  }
+}
