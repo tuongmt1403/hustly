@@ -65,6 +65,29 @@ const VALID_PILLARS = new Set<RolePillar>([
 ]);
 const VALID_TRIBES = new Set<TribeId>(["ocea", "ferno", "jade", "aura"]);
 
+export function defaultTribeForPillar(pillar: RolePillar): TribeId {
+  switch (pillar) {
+    case "tech":
+      return "ferno";
+    case "design":
+      return "jade";
+    case "business":
+      return "aura";
+    case "product":
+      return "ocea";
+  }
+}
+
+export function makeInitials(rawName: string): string {
+  const parts = rawName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "HS";
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  const lastTwo = parts.slice(-2);
+  return `${lastTwo[0][0] ?? ""}${lastTwo[1][0] ?? ""}`.toUpperCase();
+}
+
 export function analyzeMembers(
   members: Pick<TeamMember, "rolePillar" | "tribe">[],
   competitionType: CompetitionType
@@ -131,8 +154,8 @@ export function analyzeMembers(
         overstackPenalty += (counts[p] - target) * 6;
       }
     } else if (counts[p] > 0) {
-      // Off-blueprint role skew penalty when critical roles are missing
-      overstackPenalty += criticalGaps.length > 0 ? counts[p] * 4 : 0;
+      // Off-blueprint role skew penalty ensures out-of-blueprint additions never inflate score
+      overstackPenalty += counts[p] * 6;
     }
   }
 
@@ -190,6 +213,7 @@ export interface RankedCandidate {
   balanceDelta: number;
   fillsCriticalGap: boolean;
   fillsSecondaryGap: boolean;
+  offBlueprint: boolean;
   reasonVi: string;
   alreadyInOtherTeamName?: string;
 }
@@ -200,13 +224,17 @@ export function rankCandidatesForTeam(
   competitionType: CompetitionType,
   allTeams: Team[] = [team]
 ): RankedCandidate[] {
+  const blueprint =
+    COMPETITION_BLUEPRINTS[competitionType] ?? COMPETITION_BLUEPRINTS.hackathon;
   const current = analyzeMembers(team.members, competitionType);
   const existingIds = new Set(team.members.map((m) => m.id));
 
   // Track candidates already belonging to another team (single-team exclusivity)
   const otherTeamByMember = new Map<string, string>();
   for (const other of allTeams) {
-    if (other.id === team.id) continue;
+    if (other.id === team.id || other.competitionId !== team.competitionId) {
+      continue;
+    }
     for (const m of other.members) {
       otherTeamByMember.set(m.id, other.name);
     }
@@ -219,42 +247,50 @@ export function rankCandidatesForTeam(
         [...team.members, candidate],
         competitionType
       );
-      const balanceDelta = projected.balanceScore - current.balanceScore;
-      const fillsCriticalGap = current.criticalGaps.includes(
-        candidate.rolePillar
-      );
-      const fillsSecondaryGap = current.secondaryGaps.includes(
-        candidate.rolePillar
-      );
+      const offBlueprint = blueprint.target[candidate.rolePillar] === 0;
+      const rawDelta = projected.balanceScore - current.balanceScore;
+      const balanceDelta = offBlueprint ? Math.min(0, rawDelta) : rawDelta;
+      const projectedBalanceScore = offBlueprint
+        ? Math.min(current.balanceScore, projected.balanceScore)
+        : projected.balanceScore;
+      const fillsCriticalGap =
+        !offBlueprint && current.criticalGaps.includes(candidate.rolePillar);
+      const fillsSecondaryGap =
+        !offBlueprint && current.secondaryGaps.includes(candidate.rolePillar);
       const addsNewTribe = current.tribeCounts[candidate.tribe] === 0;
       const alreadyInOtherTeamName = otherTeamByMember.get(candidate.id);
 
       let reasonVi = `Trùng mảng ${ROLE_PILLAR_META[candidate.rolePillar].short} đã có`;
-      if (fillsCriticalGap) {
+      if (offBlueprint) {
+        reasonVi = "Vai trò ngoài khung ưu tiên của thể loại này";
+      } else if (fillsCriticalGap) {
         reasonVi = addsNewTribe
-          ? `Bù lỗ hổng ${ROLE_PILLAR_META[candidate.rolePillar].short} · thêm Tribe ${candidate.tribe.toUpperCase()}`
+          ? `Bù lỗ hổng ${ROLE_PILLAR_META[candidate.rolePillar].short} · thêm nhóm ${candidate.tribe.toUpperCase()}`
           : `Bù trực tiếp lỗ hổng ${ROLE_PILLAR_META[candidate.rolePillar].short}`;
       } else if (fillsSecondaryGap) {
         reasonVi = addsNewTribe
-          ? `Bổ sung mảng ${ROLE_PILLAR_META[candidate.rolePillar].short} · thêm Tribe ${candidate.tribe.toUpperCase()}`
+          ? `Bổ sung mảng ${ROLE_PILLAR_META[candidate.rolePillar].short} · thêm nhóm ${candidate.tribe.toUpperCase()}`
           : `Bổ sung mảng ${ROLE_PILLAR_META[candidate.rolePillar].short}`;
       } else if (addsNewTribe && balanceDelta > 0) {
-        reasonVi = `Bổ trợ thêm Tribe ${candidate.tribe.toUpperCase()} cho đội`;
+        reasonVi = `Bổ trợ thêm nhóm ${candidate.tribe.toUpperCase()} cho đội`;
       }
 
       return {
         candidate,
-        projectedBalanceScore: projected.balanceScore,
+        projectedBalanceScore,
         balanceDelta,
         fillsCriticalGap,
         fillsSecondaryGap,
+        offBlueprint,
         reasonVi,
         alreadyInOtherTeamName,
       };
     })
     .sort(
       (a, b) =>
-        Number(!a.alreadyInOtherTeamName) - Number(!b.alreadyInOtherTeamName) ||
+        Number(Boolean(a.alreadyInOtherTeamName)) -
+          Number(Boolean(b.alreadyInOtherTeamName)) ||
+        Number(a.offBlueprint) - Number(b.offBlueprint) ||
         Number(b.fillsCriticalGap) - Number(a.fillsCriticalGap) ||
         Number(b.fillsSecondaryGap) - Number(a.fillsSecondaryGap) ||
         b.balanceDelta - a.balanceDelta ||

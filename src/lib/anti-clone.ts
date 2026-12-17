@@ -146,9 +146,10 @@ export function isValidEmailSyntax(rawEmail: string): boolean {
 /**
  * Normalizes email across major providers:
  * - Gmail / Googlemail: strips +tag and dots, maps googlemail -> gmail
- * - Proton: strips +tag, dots, dashes, underscores, unifies domains -> proton.me
+ * - Proton: strips +tag and dots, unifies domains -> proton.me
  * - Yahoo: strips -subaddressing
- * - Outlook / iCloud / generic: strips +tag
+ * - Outlook / iCloud: strips +tag
+ * - Other providers: preserves the local part because alias rules are provider-specific
  */
 export function normalizeCanonicalEmail(rawEmail: string): string {
   const cleaned = rawEmail
@@ -170,11 +171,18 @@ export function normalizeCanonicalEmail(rawEmail: string): string {
     domain = "proton.me";
     const plusIdx = local.indexOf("+");
     if (plusIdx !== -1) local = local.slice(0, plusIdx);
-    local = local.replace(/[._-]/g, "");
+    local = local.replace(/\./g, "");
   } else if (YAHOO_DOMAINS.has(domain)) {
     const dashIdx = local.indexOf("-");
     if (dashIdx !== -1) local = local.slice(0, dashIdx);
-  } else {
+  } else if (
+    domain === "outlook.com" ||
+    domain === "hotmail.com" ||
+    domain === "live.com" ||
+    domain === "icloud.com" ||
+    domain === "me.com" ||
+    domain === "mac.com"
+  ) {
     const plusIdx = local.indexOf("+");
     if (plusIdx !== -1) local = local.slice(0, plusIdx);
   }
@@ -201,6 +209,7 @@ export function isDisposableEmail(rawEmail: string): boolean {
 export interface IpRegistrationInput {
   fullName: string;
   email: string;
+  authUserId?: string;
   ipAddress: string;
   networkLabel: string;
   deviceId: string;
@@ -227,7 +236,7 @@ export interface IpCheckResult {
  * Deterministic multi-pass anti-clone evaluation (no sensitive CCCD/MSSV):
  * Pass 0: Validate RFC email syntax & disposable domain (incl. subdomains).
  * Pass 1: Hard-block checks across ALL active records first (order-independent):
- *   - Canonical email duplicate in another team OR duplicate registration in same team
+ *   - Stable Firebase user ID or canonical email duplicate within the competition
  *   - Same IP + Same Device fingerprint (only when both are non-empty)
  * Pass 2: Soft shared-IP check (same non-empty IP, different non-empty device)
  *   -> SHARED_WIFI_REVIEW (PENDING BTC 1-click approve/revoke).
@@ -285,7 +294,56 @@ export function evaluateIpRegistration(
 
   const activeRecords = records.filter((r) => !r.revoked);
 
-  // Pass 1A: Canonical Email Duplicate (highest priority, checked across all records)
+  // Pass 1A: A verified account cannot enter two teams in the same competition.
+  if (input.authUserId) {
+    for (const record of activeRecords) {
+      const existingTeam = record.activeTeamByCompetition[input.competitionId];
+      if (!existingTeam || record.authUserId !== input.authUserId) continue;
+
+      if (existingTeam.teamId === input.targetTeamId) {
+        return {
+          decision: "INVALID_INPUT",
+          signalCode: "ALREADY_IN_TEAM",
+          canonicalEmail,
+          matchedRecord: record,
+          headlineVi: "Tài khoản này đã đăng ký trong đội",
+          detailVi: `${record.fullName} đã có tên trong đội ${existingTeam.teamName} tại ${input.competitionTitle}.`,
+        };
+      }
+
+      const detailVi = `Tài khoản Hustly đã xác minh này đang ở đội ${existingTeam.teamName} trong ${input.competitionTitle}. Mỗi tài khoản chỉ được tham gia một đội trong cuộc thi.`;
+      return {
+        decision: "BLOCKED",
+        signalCode: "AUTH_ACCOUNT_DUPLICATE",
+        canonicalEmail,
+        matchedRecord: record,
+        headlineVi: "Tài khoản đã thuộc đội khác",
+        detailVi,
+        generatedAlert: {
+          id: input.alertId,
+          createdAt: input.timestampIso,
+          competitionId: input.competitionId,
+          competitionTitle: input.competitionTitle,
+          suspectName: input.fullName,
+          suspectEmail: rawEmail,
+          targetTeamId: input.targetTeamId,
+          targetTeamName: input.targetTeamName,
+          ipAddress: ip || "unknown",
+          networkLabel: input.networkLabel,
+          deviceLabel: input.deviceLabel,
+          matchedOriginalName: record.fullName,
+          matchedOriginalTeam: existingTeam.teamName,
+          matchedDeviceLabel: record.deviceLabel,
+          decision: "BLOCKED",
+          signalCode: "AUTH_ACCOUNT_DUPLICATE",
+          reasonVi: detailVi,
+          status: "BLOCKED_CONFIRMED",
+        },
+      };
+    }
+  }
+
+  // Pass 1B: Canonical Email Duplicate (checked across all records)
   for (const record of activeRecords) {
     const existingTeam = record.activeTeamByCompetition[input.competitionId];
     if (!existingTeam) continue;
@@ -305,7 +363,7 @@ export function evaluateIpRegistration(
       const isAlias = record.rawEmail.toLowerCase() !== rawEmail.toLowerCase();
       const isGmail = canonicalEmail.endsWith("@gmail.com");
       const detailVi = isAlias
-        ? `Email "${rawEmail}" sau khi chuẩn hóa trùng với "${record.rawEmail}" (${record.fullName} — đội ${existingTeam.teamName}).`
+        ? `Email "${rawEmail}" trùng với địa chỉ email đã đăng ký "${record.rawEmail}" (${record.fullName} — đội ${existingTeam.teamName}).`
         : `Email này đã thuộc đội ${existingTeam.teamName} trong ${input.competitionTitle}.`;
 
       return {
@@ -315,8 +373,8 @@ export function evaluateIpRegistration(
         matchedRecord: record,
         headlineVi: isAlias
           ? isGmail
-            ? "Chặn tự động: Phát hiện lách Gmail alias"
-            : "Chặn tự động: Phát hiện lách email alias"
+            ? "Chặn tự động: Phát hiện dùng biến thể Gmail đã đăng ký"
+            : "Chặn tự động: Phát hiện dùng biến thể email đã đăng ký"
           : "Chặn tự động: Email đã thuộc đội khác",
         detailVi,
         generatedAlert: {
@@ -343,7 +401,7 @@ export function evaluateIpRegistration(
     }
   }
 
-  // Pass 1B: Same non-empty IP + Same non-empty Device across different teams (or second account on same team)
+  // Pass 1C: Same non-empty IP + Same non-empty Device across different teams (or second account on same team)
   if (ip && deviceId) {
     for (const record of activeRecords) {
       const existingTeam = record.activeTeamByCompetition[input.competitionId];
@@ -353,13 +411,13 @@ export function evaluateIpRegistration(
         normalizeIpAddress(record.ipAddress) === ip &&
         record.deviceId.trim() === deviceId
       ) {
-        const detailVi = `Địa chỉ IP ${ip} và thiết bị ${input.deviceLabel} trùng khớp với ${record.fullName} đang ở đội ${existingTeam.teamName}.`;
+        const detailVi = `Kết nối mạng (${ip}) và thiết bị ${input.deviceLabel} trùng khớp với ${record.fullName} đang ở đội ${existingTeam.teamName}.`;
         return {
           decision: "BLOCKED",
           signalCode: "SAME_IP_AND_DEVICE",
           canonicalEmail,
           matchedRecord: record,
-          headlineVi: "Chặn tự động: Trùng IP và cùng thiết bị",
+          headlineVi: "Chặn tự động: Trùng mạng và cùng thiết bị",
           detailVi,
           generatedAlert: {
             id: input.alertId,
@@ -404,14 +462,14 @@ export function evaluateIpRegistration(
         sharedMatches.length > 1
           ? ` (và ${sharedMatches.length - 1} tài khoản khác cùng mạng)`
           : "";
-      const detailVi = `Trùng IP ${ip} (${input.networkLabel}) với ${first.fullName} — đội ${existingTeam?.teamName ?? ""}${extraNote}, nhưng khác thiết bị (${input.deviceLabel} ≠ ${first.deviceLabel}). Không chặn oan — đã chuyển BTC duyệt Wi-Fi chung.`;
+      const detailVi = `Trùng mạng Wi-Fi ${ip} (${input.networkLabel}) với ${first.fullName} — đội ${existingTeam?.teamName ?? ""}${extraNote}, nhưng khác thiết bị (${input.deviceLabel} ≠ ${first.deviceLabel}). Không chặn oan — đã gửi Ban tổ chức duyệt Wi-Fi chung.`;
 
       return {
         decision: "SHARED_WIFI_REVIEW",
         signalCode: "SHARED_IP_DIFFERENT_DEVICE",
         canonicalEmail,
         matchedRecord: first,
-        headlineVi: "Ghi nhận đăng ký · Chờ BTC duyệt Wi-Fi chung",
+        headlineVi: "Ghi nhận đăng ký · Chờ Ban tổ chức duyệt Wi-Fi chung",
         detailVi,
         generatedAlert: {
           id: input.alertId,
@@ -441,6 +499,6 @@ export function evaluateIpRegistration(
     decision: "ALLOWED",
     canonicalEmail,
     headlineVi: "Đăng ký hợp lệ",
-    detailVi: `Không phát hiện trùng IP, thiết bị hoặc email trong ${input.competitionTitle}.`,
+    detailVi: `Không phát hiện trùng thiết bị hoặc email đã đăng ký trong ${input.competitionTitle}.`,
   };
 }

@@ -27,7 +27,7 @@ export function hasConflictOfInterest(
   if (judge.mentoredTeamIds.includes(teamId)) {
     return {
       hasCoi: true,
-      reasonVi: "Mentor của đội",
+      reasonVi: "Cố vấn của đội",
     };
   }
 
@@ -135,7 +135,7 @@ export function assignJudgesForSubmission(
   }
 
   if (coiAvoidedNames.length > 0) {
-    notes.push(`Đã né COI: ${coiAvoidedNames.join(", ")}`);
+    notes.push(`Đã tránh trùng trường hoặc cố vấn: ${coiAvoidedNames.join(", ")}`);
   }
   if (capacitySkippedNames.length > 0) {
     notes.push(`Đạt trần tải: ${capacitySkippedNames.join(", ")}`);
@@ -174,7 +174,9 @@ export function rebalanceAllSubmissions(
 
   // Process oldest first (most constrained / chronological order)
   const chronological = [...toRebalance].reverse();
-  const accumulated: TrackSubmission[] = [...untouched];
+  const accumulated: TrackSubmission[] = untouched.filter(
+    (s) => !scopeCompId || s.competitionId === scopeCompId
+  );
   const updatedById = new Map<string, TrackSubmission>();
 
   for (const sub of chronological) {
@@ -295,7 +297,9 @@ export function fillBackupJudgesForUnderstaffed(
         );
       }
       if (sub.coiAvoidedNames.length > 0) {
-        notes.push(`Đã né COI: ${sub.coiAvoidedNames.join(", ")}`);
+        notes.push(
+          `Đã tránh trùng trường hoặc cố vấn: ${sub.coiAvoidedNames.join(", ")}`
+        );
       }
       updatedById.set(sub.id, {
         ...sub,

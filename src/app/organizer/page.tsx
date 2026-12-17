@@ -1,6 +1,9 @@
 "use client";
 
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { signOut as firebaseSignOut } from "@firebase/auth";
+import { getFirebaseAuth } from "@/lib/firebase/client";
 import {
   computeJudgeMetrics,
   getJudgeLoadMap,
@@ -17,20 +20,40 @@ import { useOrganizerSummary } from "@/lib/store";
 import {
   AlertStatus,
   CloneAlert,
+  CompetitionSuggestion,
   Judge,
+  JudgeClassification,
+  JudgeEvaluation,
   TrackId,
   TrackSubmission,
 } from "@/lib/types";
+import {
+  requestFirebasePasswordReset,
+  signInStaff,
+} from "@/lib/firebase/staff-login";
 
 const HOSTED_COMPETITIONS = INITIAL_COMPETITIONS.filter(
   (c) => c.hostMode === "hosted"
 );
 
-const TRACK_BADGE: Record<TrackId, string> = {
-  "ai-tech": "border-[#C7D2FE] bg-[#EEF2FF] text-[#3350C8]",
-  edtech: "border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]",
-  fintech: "border-[#FDE68A] bg-[#FEF3C7] text-[#92400E]",
-  "social-impact": "border-[#E9D5FF] bg-[#F3E8FF] text-[#7E22CE]",
+const CLEAN_SELECT_STYLE = {
+  appearance: "none" as const,
+  WebkitAppearance: "none" as const,
+  MozAppearance: "none" as const,
+  backgroundImage: "none",
+};
+
+const TRACK_DARK_BADGE: Record<TrackId, string> = {
+  "ai-tech": "border-indigo-400/35 bg-indigo-500/15 text-indigo-200",
+  edtech: "border-emerald-400/35 bg-emerald-500/15 text-emerald-200",
+  fintech: "border-amber-400/35 bg-amber-500/15 text-amber-200",
+  "social-impact": "border-purple-400/35 bg-purple-500/15 text-purple-200",
+};
+
+const JUDGE_CLASSIFICATION_LABELS: Record<JudgeClassification, string> = {
+  advance: "Vào vòng tiếp",
+  consider: "Cân nhắc",
+  reject: "Không đề xuất",
 };
 
 function formatIsoTime(iso: string): string {
@@ -52,24 +75,31 @@ function getInitials(name: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
+function isHttpUrl(value: string): boolean {
+  return /^https?:\/\/\S+$/i.test(value.trim());
+}
+
 export default function OrganizerPage() {
   const { refreshSummary } = useOrganizerSummary();
 
   const [authState, setAuthState] = useState<
     "loading" | "unauthenticated" | "authenticated"
   >("loading");
-  const [passcode, setPasscode] = useState("");
-  const [showPasscode, setShowPasscode] = useState(false);
+  const [organizerEmail, setOrganizerEmail] = useState("");
+  const [organizerPassword, setOrganizerPassword] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
   const [judges, setJudges] = useState<Judge[]>([]);
   const [submissions, setSubmissions] = useState<TrackSubmission[]>([]);
+  const [evaluations, setEvaluations] = useState<JudgeEvaluation[]>([]);
   const [cloneAlerts, setCloneAlerts] = useState<CloneAlert[]>([]);
+  const [suggestions, setSuggestions] = useState<CompetitionSuggestion[]>([]);
   const [activeSessions, setActiveSessions] = useState(0);
   const [demoToolsEnabled, setDemoToolsEnabled] = useState(true);
 
-  const [tab, setTab] = useState<"judging" | "ip">("judging");
+  const [tab, setTab] = useState<"judging" | "ip" | "suggestions">("judging");
   const [compFilter, setCompFilter] = useState<string>("hack-at-hustly-2026");
   const [trackFilter, setTrackFilter] = useState<"all" | TrackId>("all");
   const [simTrack, setSimTrack] = useState<TrackId>("ai-tech");
@@ -77,6 +107,10 @@ export default function OrganizerPage() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [fillBackupsBusy, setFillBackupsBusy] = useState(false);
   const [reopenAlertId, setReopenAlertId] = useState<string | null>(null);
+  const [judgeEmailDrafts, setJudgeEmailDrafts] = useState<
+    Record<string, string>
+  >({});
+  const [invitingJudgeId, setInvitingJudgeId] = useState<string | null>(null);
 
   const [notice, setNotice] = useState<{
     kind: "ok" | "err";
@@ -94,27 +128,36 @@ export default function OrganizerPage() {
       });
       if (res.status === 401) {
         setAuthState("unauthenticated");
+        setJudges([]);
+        setSubmissions([]);
+        setEvaluations([]);
+        setCloneAlerts([]);
+        setSuggestions([]);
         return;
       }
       if (!res.ok) {
-        setNotice({ kind: "err", text: "Không tải được dữ liệu BTC." });
+        setNotice({ kind: "err", text: "Không tải được dữ liệu Ban tổ chức." });
         return;
       }
       const data = (await res.json()) as {
         judges: Judge[];
         submissions: TrackSubmission[];
+        evaluations?: JudgeEvaluation[];
         cloneAlerts: CloneAlert[];
+        suggestions?: CompetitionSuggestion[];
         activeSessionCount: number;
         demoToolsEnabled: boolean;
       };
-      setJudges(data.judges);
-      setSubmissions(data.submissions);
-      setCloneAlerts(data.cloneAlerts);
-      setActiveSessions(data.activeSessionCount);
-      setDemoToolsEnabled(data.demoToolsEnabled);
+      setJudges(data.judges ?? []);
+      setSubmissions(data.submissions ?? []);
+      setEvaluations(data.evaluations ?? []);
+      setCloneAlerts(data.cloneAlerts ?? []);
+      setSuggestions(data.suggestions ?? []);
+      setActiveSessions(data.activeSessionCount ?? 0);
+      setDemoToolsEnabled(Boolean(data.demoToolsEnabled));
       setAuthState("authenticated");
     } catch {
-      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ BTC." });
+      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ Ban tổ chức." });
     }
   }, []);
 
@@ -122,39 +165,102 @@ export default function OrganizerPage() {
     void loadDashboard();
   }, [loadDashboard]);
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("error") === "unauthorized") {
+      setAuthError("Email này chưa được cấp quyền Ban tổ chức.");
+    }
+  }, []);
+
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     setAuthBusy(true);
     setAuthError(null);
+    setAuthNotice(null);
     try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passcode }),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setAuthError(data.error ?? "Đăng nhập thất bại.");
-      } else {
-        setPasscode("");
-        setShowPasscode(false);
-        await loadDashboard();
-        await refreshSummary();
-      }
-    } catch {
-      setAuthError("Lỗi kết nối máy chủ xác thực.");
+      await signInStaff(organizerEmail, organizerPassword, "organizer");
+      window.location.assign("/organizer");
+    } catch (caught) {
+      setAuthError(
+        caught instanceof Error
+          ? caught.message
+          : "Không thể đăng nhập Ban tổ chức."
+      );
     } finally {
       setAuthBusy(false);
     }
   };
 
+  const handlePasswordReset = async () => {
+    setAuthError(null);
+    setAuthNotice(null);
+    if (!organizerEmail.trim()) {
+      setAuthError("Nhập email BTC trước khi yêu cầu đặt lại mật khẩu.");
+      return;
+    }
+    try {
+      await requestFirebasePasswordReset(organizerEmail);
+      setAuthNotice("Nếu tài khoản tồn tại, Firebase sẽ gửi email đặt lại mật khẩu.");
+    } catch (caught) {
+      setAuthError(
+        caught instanceof Error
+          ? caught.message
+          : "Không gửi được yêu cầu đặt lại mật khẩu."
+      );
+    }
+  };
+
   const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    const response = await fetch("/api/auth/logout", { method: "POST" });
+    if (!response.ok) {
+      setNotice({ kind: "err", text: "Không đăng xuất được. Vui lòng thử lại." });
+      return;
+    }
+    await firebaseSignOut(getFirebaseAuth());
     setAuthState("unauthenticated");
     setJudges([]);
     setSubmissions([]);
+    setEvaluations([]);
     setCloneAlerts([]);
+    setSuggestions([]);
+    setReopenAlertId(null);
     await refreshSummary();
+  };
+
+  const handleInviteJudge = async (judge: Judge) => {
+    setInvitingJudgeId(judge.id);
+    setNotice(null);
+    try {
+      const response = await fetch("/api/organizer/judges/invite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          judgeId: judge.id,
+          email: judgeEmailDrafts[judge.id] ?? judge.email ?? "",
+        }),
+      });
+      const data = (await response.json()) as {
+        message?: string;
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Không lưu được email giám khảo.");
+      }
+      setNotice({
+        kind: "ok",
+        text: data.message ?? "Đã lưu email giám khảo.",
+      });
+      await loadDashboard();
+    } catch (caught) {
+      setNotice({
+        kind: "err",
+        text:
+          caught instanceof Error
+            ? caught.message
+            : "Không lưu được email giám khảo.",
+      });
+    } finally {
+      setInvitingJudgeId(null);
+    }
   };
 
   const scopedSubmissions = useMemo(
@@ -235,7 +341,7 @@ export default function OrganizerPage() {
         });
       }
     } catch {
-      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ BTC." });
+      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ Ban tổ chức." });
     }
   };
 
@@ -266,7 +372,7 @@ export default function OrganizerPage() {
         });
       }
     } catch {
-      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ BTC." });
+      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ Ban tổ chức." });
     }
   };
 
@@ -347,11 +453,11 @@ export default function OrganizerPage() {
               ? remaining > 0
                 ? `Đã phân bổ GK dự phòng tự động cho ${filled} bài (còn ${remaining} bài chưa đủ GK khả dụng).`
                 : `Đã phân bổ GK dự phòng tự động cho ${filled} bài — toàn bộ bài nộp đã đủ 2 giám khảo.`
-              : "Hiện không còn giám khảo khả dụng (không COI & chưa đầy tải) để phân bổ thêm.",
+              : "Hiện không còn giám khảo khả dụng (không trùng trường/cố vấn và chưa đầy tải) để phân bổ thêm.",
         });
       }
     } catch {
-      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ BTC." });
+      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ Ban tổ chức." });
     } finally {
       setFillBackupsBusy(false);
     }
@@ -393,13 +499,13 @@ export default function OrganizerPage() {
           kind: "ok",
           text:
             status === "BLOCKED_CONFIRMED"
-              ? `Đã chặn clone ${alertId} và thu hồi phiên đăng ký tạm khỏi hệ thống.`
+              ? `Đã xác nhận chặn ${alertId} và thu hồi phiên đăng ký tạm khỏi hệ thống.`
               : `Đã duyệt Wi-Fi chung hợp lệ cho ${alertId}.`,
         });
         await refreshSummary();
       }
     } catch {
-      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ BTC." });
+      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ Ban tổ chức." });
     }
   };
 
@@ -410,6 +516,7 @@ export default function OrganizerPage() {
         judges?: Judge[];
         submissions?: TrackSubmission[];
         cloneAlerts?: CloneAlert[];
+        suggestions?: CompetitionSuggestion[];
         activeSessionCount?: number;
         error?: string;
       };
@@ -424,6 +531,7 @@ export default function OrganizerPage() {
       setJudges(data.judges ?? []);
       setSubmissions(data.submissions);
       setCloneAlerts(data.cloneAlerts ?? []);
+      setSuggestions(data.suggestions ?? []);
       setActiveSessions(data.activeSessionCount ?? 0);
       setRowError(null);
       setReopenAlertId(null);
@@ -434,20 +542,20 @@ export default function OrganizerPage() {
       await refreshSummary();
     } catch {
       setConfirmReset(false);
-      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ BTC." });
+      setNotice({ kind: "err", text: "Lỗi kết nối máy chủ Ban tổ chức." });
     }
   };
 
   if (authState === "loading") {
     return (
-      <div className="min-h-full bg-[#F8FAFC] px-6 py-24">
-        <div className="light-card mx-auto flex max-w-md flex-col items-center gap-3 p-10 text-center">
+      <div className="dark-surface min-h-full bg-[#14161A] px-6 py-24 text-white">
+        <div className="dark-card mx-auto flex max-w-md flex-col items-center gap-3 p-10 text-center">
           <div
-            className="h-7 w-7 animate-spin rounded-full border-2 border-[#E2E8F0] border-t-[#3350C8]"
+            className="h-7 w-7 animate-spin rounded-full border-2 border-[#2A2E3A] border-t-[#6C86FF]"
             aria-hidden="true"
           />
-          <p className="text-[15px] font-medium text-[#52596E]">
-            Đang kiểm tra phiên làm việc BTC...
+          <p className="text-[15px] font-medium text-[#A8B0C4]">
+            Đang kiểm tra phiên làm việc Ban tổ chức...
           </p>
         </div>
       </div>
@@ -456,10 +564,17 @@ export default function OrganizerPage() {
 
   if (authState === "unauthenticated") {
     return (
-      <div className="min-h-full bg-[#F8FAFC]">
-        <section className="dark-surface subhero-sky py-12 text-white">
-          <div className="mx-auto max-w-[1160px] px-6">
-            <div className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-white/15 bg-white/[0.07] px-3 py-1 text-[12px] font-medium tracking-[0.04em] text-[#DCE2F7]">
+      <div
+        className="dark-surface min-h-full bg-[#14161A] text-white"
+        style={{
+          backgroundImage:
+            "radial-gradient(ellipse 80% 340px at 50% 0%, rgba(28, 63, 148, 0.36), rgba(45, 29, 98, 0.16) 45%, transparent 75%)",
+          backgroundRepeat: "no-repeat",
+        }}
+      >
+        <div className="mx-auto max-w-[480px] px-4 py-14 sm:px-6 sm:py-20">
+          <div className="text-center">
+            <div className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[12px] font-medium tracking-[0.04em] text-[#C6D2FF]">
               <svg
                 viewBox="0 0 16 16"
                 fill="none"
@@ -467,31 +582,29 @@ export default function OrganizerPage() {
                 strokeWidth={1.75}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                className="h-3.5 w-3.5 text-[#93A8FF]"
+                className="h-3.5 w-3.5 text-[#93B4FF]"
                 aria-hidden="true"
               >
                 <path d="M8 1.8l5 2v3.8c0 3.2-2.1 5.9-5 6.8-2.9-.9-5-3.6-5-6.8V3.8l5-2z" />
               </svg>
-              <span>BTC Control Tower</span>
+              <span>Cổng Ban tổ chức</span>
             </div>
-            <h1 className="mt-3 text-[34px] font-semibold tracking-tight text-white sm:text-[38px]">
-              Điều phối BTC
+            <h1 className="mt-3 text-[30px] font-bold tracking-tight text-white sm:text-[34px]">
+              Đăng nhập Ban tổ chức
             </h1>
-            <p className="mt-2 max-w-xl text-[15px] leading-relaxed text-[#DCE2F7]">
-              Khu vực bảo vệ bằng phiên đăng nhập HttpOnly dành riêng cho Ban tổ
-              chức (bảo mật thông tin IP thí sinh và phân công giám khảo).
+            <p className="mt-2 text-[14px] leading-relaxed text-[#A8B0C4]">
+              Khu vực dành riêng cho BTC sự kiện hustly buddy để điều phối chấm
+              bài theo Track, duyệt cảnh báo trùng lặp và xem đề xuất cuộc thi.
             </p>
           </div>
-        </section>
 
-        <div className="mx-auto max-w-[448px] px-6 py-14">
           <form
             onSubmit={handleLogin}
-            className="light-card overflow-hidden shadow-[0_1px_2px_rgba(11,15,28,0.04),0_14px_34px_-22px_rgba(15,28,86,0.22)]"
+            className="dark-card mt-7 overflow-hidden"
           >
-            <div className="border-b border-[#EAEDF4] bg-[#FAFBFF] px-7 py-6">
+            <div className="border-b border-[#262A36] bg-[#171A22] px-6 py-5">
               <div className="flex items-center gap-3.5">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-[#EEF2FF] text-[#3350C8] ring-1 ring-[#3350C8]/15">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#6C86FF]/35 bg-[#3350C8]/25 text-[#C6D2FF]">
                   <svg
                     viewBox="0 0 24 24"
                     fill="none"
@@ -499,7 +612,7 @@ export default function OrganizerPage() {
                     strokeWidth={1.8}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    className="h-6 w-6"
+                    className="h-5 w-5"
                     aria-hidden="true"
                   >
                     <path d="M12 2.5l7.5 3v5.5c0 4.8-3.2 8.9-7.5 10.5C7.7 19.9 4.5 15.8 4.5 11V5.5l7.5-3z" />
@@ -508,107 +621,65 @@ export default function OrganizerPage() {
                   </svg>
                 </div>
                 <div>
-                  <h2 className="text-[20px] font-semibold text-[#0B0F1C]">
-                    Đăng nhập quyền BTC
+                  <h2 className="text-[17px] font-semibold text-white">
+                    Đăng nhập bằng tài khoản Firebase
                   </h2>
-                  <p className="mt-0.5 text-[13px] text-[#52596E]">
-                    Xác thực phiên quản trị bằng cookie HMAC bảo mật
+                  <p className="mt-0.5 text-[13px] text-[#9BA3B8]">
+                    BTC và Admin được cấp quyền riêng
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="space-y-5 p-7">
-              <p className="text-[14px] leading-relaxed text-[#52596E]">
-                Nhập mã truy cập BTC được cấu hình trên máy chủ để mở bảng chia
-                bài chấm chéo theo Track và duyệt cảnh báo IP chống clone.
-              </p>
-
-              <div>
-                <label
-                  htmlFor="org-passcode"
-                  className="block text-[13px] font-semibold text-[#334155]"
-                >
-                  Mã truy cập BTC
-                </label>
-                <div className="relative mt-1.5">
-                  <svg
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={1.75}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
-                    aria-hidden="true"
-                  >
-                    <circle cx="7.5" cy="10" r="3.5" />
-                    <path d="M11 10h6.5" />
-                    <path d="M15 10v2.5" />
-                    <path d="M17.5 10v2" />
-                  </svg>
-                  <input
-                    id="org-passcode"
-                    type={showPasscode ? "text" : "password"}
-                    value={passcode}
-                    onChange={(e) => setPasscode(e.target.value)}
-                    required
-                    autoComplete="current-password"
-                    placeholder="Nhập mã truy cập BTC được cấu hình trên máy chủ"
-                    className="field-input pl-9 pr-11"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPasscode((prev) => !prev)}
-                    aria-label={
-                      showPasscode ? "Ẩn mã truy cập" : "Hiện mã truy cập"
-                    }
-                    aria-pressed={showPasscode}
-                    className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-[#52596E] transition-colors hover:bg-[#F1F5F9] hover:text-[#0B0F1C]"
-                  >
-                    {showPasscode ? (
-                      <svg
-                        viewBox="0 0 20 20"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth={1.75}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="h-4 w-4"
-                        aria-hidden="true"
-                      >
-                        <path d="M3 3l14 14" />
-                        <path d="M8.5 8.6a2.3 2.3 0 0 0 3 3" />
-                        <path d="M6.4 6.5C4.5 7.6 3.2 9.2 2.5 10c1.4 2.3 4.2 4.5 7.5 4.5 1.3 0 2.5-.3 3.6-.9" />
-                        <path d="M10 5.5c3.3 0 6.1 2.2 7.5 4.5-.5.8-1.2 1.7-2.2 2.5" />
-                      </svg>
-                    ) : (
-                      <svg
-                        viewBox="0 0 20 20"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth={1.75}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="h-4 w-4"
-                        aria-hidden="true"
-                      >
-                        <path d="M2.5 10c1.4-2.4 4.2-4.5 7.5-4.5s6.1 2.1 7.5 4.5c-1.4 2.4-4.2 4.5-7.5 4.5S3.9 12.4 2.5 10z" />
-                        <circle cx="10" cy="10" r="2.3" />
-                      </svg>
-                    )}
-                  </button>
-                </div>
-                <p className="mt-2 text-[12px] text-[#52596E]">
-                  Mã truy cập được xác thực trực tiếp trên máy chủ qua biến môi
-                  trường và lưu phiên bằng cookie HttpOnly đã ký HMAC.
+            <div className="space-y-5 p-6">
+              <label
+                htmlFor="org-email"
+                className="block text-[13px] font-semibold text-[#C6CCE0]"
+              >
+                Email Ban tổ chức
+                <input
+                  autoComplete="email"
+                  className="dark-input mt-1.5"
+                  id="org-email"
+                  onChange={(event) => setOrganizerEmail(event.target.value)}
+                  placeholder="ten@donvi.edu.vn"
+                  required
+                  type="email"
+                  value={organizerEmail}
+                />
+                <p className="mt-2 text-[12px] text-[#8E96AB]">
+                  Dùng email đã được Admin cấp quyền và mật khẩu Firebase. Không
+                  dùng mật khẩu chung.
                 </p>
-              </div>
+              </label>
+              <label
+                htmlFor="org-password"
+                className="block text-[13px] font-semibold text-[#C6CCE0]"
+              >
+                Mật khẩu
+                <input
+                  autoComplete="current-password"
+                  className="dark-input mt-1.5"
+                  id="org-password"
+                  onChange={(event) => setOrganizerPassword(event.target.value)}
+                  required
+                  type="password"
+                  value={organizerPassword}
+                />
+              </label>
+              <button
+                className="text-[12px] font-medium text-[#AEBBFF] hover:underline"
+                disabled={authBusy}
+                onClick={() => void handlePasswordReset()}
+                type="button"
+              >
+                Quên mật khẩu?
+              </button>
 
               {authError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-[8px] border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[13px] font-medium text-[#991B1B]"
+                  className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-[13px] font-medium text-rose-200"
                 >
                   <svg
                     viewBox="0 0 20 20"
@@ -617,7 +688,7 @@ export default function OrganizerPage() {
                     strokeWidth={2}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-rose-300"
                     aria-hidden="true"
                   >
                     <circle cx="10" cy="10" r="8" />
@@ -627,13 +698,20 @@ export default function OrganizerPage() {
                   <span>{authError}</span>
                 </div>
               )}
-
+              {authNotice && (
+                <p
+                  className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-[13px] leading-5 text-emerald-200"
+                  role="status"
+                >
+                  {authNotice}
+                </p>
+              )}
               <button
                 type="submit"
                 disabled={authBusy}
-                className="btn-cobalt w-full py-2.5 disabled:opacity-60"
+                className="dark-btn-primary w-full py-2.5"
               >
-                {authBusy ? "Đang xác thực..." : "Đăng nhập BTC"}
+                {authBusy ? "Đang đăng nhập..." : "Đăng nhập"}
               </button>
             </div>
           </form>
@@ -643,25 +721,33 @@ export default function OrganizerPage() {
   }
 
   return (
-    <div className="min-h-full bg-[#F8FAFC]">
-      {/* Elevated Deep-Navy Control Tower Header & KPI Tiles */}
-      <section className="dark-surface subhero-sky py-11 text-white">
-        <div className="mx-auto max-w-[1160px] px-6">
+    <div
+      className="dark-surface min-h-full bg-[#14161A] text-white"
+      style={{
+        backgroundImage:
+          "radial-gradient(ellipse 80% 340px at 50% 0%, rgba(28, 63, 148, 0.36), rgba(45, 29, 98, 0.16) 45%, transparent 75%)",
+        backgroundRepeat: "no-repeat",
+      }}
+    >
+      <div className="mx-auto max-w-[1240px] px-4 py-7 sm:px-6 sm:py-9">
+        {/* Control Tower Header */}
+        <header className="space-y-5">
           <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-white/15 bg-white/[0.07] px-3 py-1 text-[12px] font-medium tracking-[0.04em] text-[#DCE2F7]">
+              <div className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[12px] font-medium tracking-[0.04em] text-[#C6D2FF]">
                 <span
-                  className="h-2 w-2 rounded-full bg-[#34D399]"
+                  className="h-2 w-2 rounded-full bg-emerald-400"
                   aria-hidden="true"
                 />
-                <span>BTC Control Tower · Đã xác thực</span>
+                <span>Cổng Ban tổ chức · Đã xác thực</span>
               </div>
-              <h1 className="mt-3 text-[34px] font-semibold tracking-tight text-white sm:text-[38px]">
-                Điều phối BTC
+              <h1 className="mt-3 text-[30px] font-bold tracking-tight text-white sm:text-[36px]">
+                Điều phối Ban tổ chức
               </h1>
-              <p className="mt-2 max-w-xl text-[15px] leading-relaxed text-[#DCE2F7]">
-                Phân công chấm chéo theo Track (có giới hạn tải &amp; né COI) và
-                duyệt cảnh báo IP chống clone theo thời gian thực.
+              <p className="mt-1.5 max-w-xl text-[15px] leading-relaxed text-[#A8B0C4]">
+                Phân công chấm chéo theo Track (giới hạn tải &amp; tránh trùng
+                trường/cố vấn), duyệt cảnh báo đăng ký trùng và xem đề xuất cuộc
+                thi.
               </p>
             </div>
 
@@ -678,17 +764,18 @@ export default function OrganizerPage() {
                     setTrackFilter("all");
                     setRowError(null);
                   }}
-                  style={{
-                    appearance: "none",
-                    WebkitAppearance: "none",
-                    MozAppearance: "none",
-                    backgroundImage: "none",
-                  }}
-                  className="h-[40px] max-w-[230px] appearance-none bg-none truncate rounded-[8px] border border-white/25 bg-[#0D1336] pl-3.5 pr-9 text-[14px] font-medium text-white transition-colors hover:border-white/45"
+                  style={CLEAN_SELECT_STYLE}
+                  className="dark-input h-[40px] max-w-[235px] appearance-none truncate pl-3.5 pr-9 text-[13px] font-medium"
                 >
-                  <option value="all">Tất cả sự kiện Hosted</option>
+                  <option value="all" className="bg-[#12141A] text-white">
+                    Tất cả sự kiện hustly buddy
+                  </option>
                   {HOSTED_COMPETITIONS.map((c) => (
-                    <option key={c.id} value={c.id}>
+                    <option
+                      key={c.id}
+                      value={c.id}
+                      className="bg-[#12141A] text-white"
+                    >
                       {c.title}
                     </option>
                   ))}
@@ -700,7 +787,7 @@ export default function OrganizerPage() {
                   strokeWidth={1.8}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  className="pointer-events-none absolute right-3 h-3.5 w-3.5 text-[#C7CDE2]"
+                  className="pointer-events-none absolute right-3 h-3.5 w-3.5 text-[#9BA3B8]"
                   aria-hidden="true"
                 >
                   <polyline points="4 6 8 10 12 6" />
@@ -709,21 +796,21 @@ export default function OrganizerPage() {
 
               {demoToolsEnabled &&
                 (confirmReset ? (
-                  <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[8px] border border-[#F59E0B]/70 bg-[#231B0E] px-3.5 py-2 text-[13px]">
-                    <span className="font-medium text-[#FDE68A]">
+                  <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[10px] border border-amber-500/60 bg-amber-500/15 px-3.5 py-2 text-[13px]">
+                    <span className="font-medium text-amber-200">
                       Đặt lại dữ liệu?
                     </span>
                     <button
                       type="button"
-                      onClick={handleConfirmReset}
-                      className="rounded bg-[#F59E0B] px-2.5 py-0.5 text-[12px] font-semibold text-[#04071A] hover:bg-[#FBBF24]"
+                      onClick={() => void handleConfirmReset()}
+                      className="rounded bg-amber-400 px-2.5 py-0.5 text-[12px] font-semibold text-[#0B0F1C] hover:bg-amber-300"
                     >
                       Xác nhận
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmReset(false)}
-                      className="text-[12px] font-medium text-[#DCE2F7] hover:text-white"
+                      className="text-[12px] font-medium text-[#D1D6E4] hover:text-white"
                     >
                       Hủy
                     </button>
@@ -732,7 +819,7 @@ export default function OrganizerPage() {
                   <button
                     type="button"
                     onClick={() => setConfirmReset(true)}
-                    className="btn-outline-on-dark h-[40px] shrink-0 whitespace-nowrap px-3.5 py-0 text-[13px]"
+                    className="dark-btn-outline h-[40px] shrink-0 whitespace-nowrap px-3.5 py-0 text-[13px]"
                   >
                     <svg
                       viewBox="0 0 16 16"
@@ -755,8 +842,8 @@ export default function OrganizerPage() {
 
               <button
                 type="button"
-                onClick={handleLogout}
-                className="btn-outline-on-dark h-[40px] shrink-0 whitespace-nowrap px-3.5 py-0 text-[13px]"
+                onClick={() => void handleLogout()}
+                className="dark-btn-outline h-[40px] shrink-0 whitespace-nowrap px-3.5 py-0 text-[13px]"
               >
                 <svg
                   viewBox="0 0 16 16"
@@ -777,14 +864,37 @@ export default function OrganizerPage() {
             </div>
           </div>
 
-          {/* 4 Icon-Backed KPI Metric Tiles */}
-          <div className="mt-8 grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-4">
-            <div className="glass-dark-card p-3.5 sm:p-4">
+          {/* Discreet Presentation Shortcuts (only when demoToolsEnabled) */}
+          {demoToolsEnabled && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#262A36] bg-[#1B1E26]/80 px-4 py-2.5 text-[12px]">
+              <span className="font-semibold uppercase tracking-wider text-[#8E96AB]">
+                Chế độ thử nghiệm:
+              </span>
+              <Link
+                href="/competitions?demo=1"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#323746] bg-[#14161A] px-3 py-1 font-medium text-[#C6D2FF] transition-colors hover:border-[#6C86FF] hover:text-white"
+              >
+                <span>Thử nghiệm Cuộc thi (IP kịch bản)</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+              <Link
+                href="/matching?demo=1"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#323746] bg-[#14161A] px-3 py-1 font-medium text-[#C6D2FF] transition-colors hover:border-[#6C86FF] hover:text-white"
+              >
+                <span>Thử nghiệm Ghép đội (tài khoản mẫu)</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            </div>
+          )}
+
+          {/* 4 Dark-Slate KPI Metric Tiles */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-4">
+            <div className="dark-card p-3.5 sm:p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium leading-snug text-[#D7DEF5] sm:text-[13px]">
-                  Bài nộp Hosted
+                <span className="text-[12px] font-medium leading-snug text-[#A8B0C4] sm:text-[13px]">
+                  Bài nộp hustly buddy
                 </span>
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#3350C8]/30 text-[#A5B8FF] sm:h-8 sm:w-8">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-500/20 text-indigo-300 sm:h-8 sm:w-8">
                   <svg
                     viewBox="0 0 20 20"
                     fill="none"
@@ -805,21 +915,21 @@ export default function OrganizerPage() {
               <div className="font-display mt-2 text-[24px] font-bold leading-none tracking-tight text-white tabular-nums sm:text-[28px]">
                 {metrics.totalSubmissions}
               </div>
-              <div className="mt-1.5 text-[11px] text-[#C7CDE2] sm:text-[12px]">
+              <div className="mt-1.5 text-[11px] text-[#8E96AB] sm:text-[12px]">
                 {metrics.totalAssignments} lượt chấm đang gán
               </div>
             </div>
 
-            <div className="glass-dark-card p-3.5 sm:p-4">
+            <div className="dark-card p-3.5 sm:p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium leading-snug text-[#D7DEF5] sm:text-[13px]">
+                <span className="text-[12px] font-medium leading-snug text-[#A8B0C4] sm:text-[13px]">
                   Độ lệch tải GK
                 </span>
                 <span
                   className={
                     metrics.loadSpread <= 1
-                      ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#059669]/25 text-[#6EE7B7] sm:h-8 sm:w-8"
-                      : "flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#D97706]/25 text-[#FCD34D] sm:h-8 sm:w-8"
+                      ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-300 sm:h-8 sm:w-8"
+                      : "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-300 sm:h-8 sm:w-8"
                   }
                 >
                   <svg
@@ -843,17 +953,17 @@ export default function OrganizerPage() {
               <div className="font-display mt-2 text-[24px] font-bold leading-none tracking-tight text-white tabular-nums sm:text-[28px]">
                 ±{metrics.loadSpread} bài
               </div>
-              <div className="mt-1.5 text-[11px] text-[#C7CDE2] sm:text-[12px]">
+              <div className="mt-1.5 text-[11px] text-[#8E96AB] sm:text-[12px]">
                 Tải từ {metrics.minLoad} đến {metrics.maxLoad} bài/GK
               </div>
             </div>
 
-            <div className="glass-dark-card p-3.5 sm:p-4">
+            <div className="dark-card p-3.5 sm:p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium leading-snug text-[#D7DEF5] sm:text-[13px]">
-                  COI đã tự né
+                <span className="text-[12px] font-medium leading-snug text-[#A8B0C4] sm:text-[13px]">
+                  Trùng trường / cố vấn đã né
                 </span>
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#7E22CE]/30 text-[#D8B4FE] sm:h-8 sm:w-8">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-purple-500/20 text-purple-300 sm:h-8 sm:w-8">
                   <svg
                     viewBox="0 0 20 20"
                     fill="none"
@@ -872,21 +982,21 @@ export default function OrganizerPage() {
               <div className="font-display mt-2 text-[24px] font-bold leading-none tracking-tight text-white tabular-nums sm:text-[28px]">
                 {metrics.totalCoiAvoided}
               </div>
-              <div className="mt-1.5 text-[11px] text-[#C7CDE2] sm:text-[12px]">
-                Xung đột trường &amp; Mentor
+              <div className="mt-1.5 text-[11px] text-[#8E96AB] sm:text-[12px]">
+                Tự động bảo vệ chấm công bằng
               </div>
             </div>
 
-            <div className="glass-dark-card p-3.5 sm:p-4">
+            <div className="dark-card p-3.5 sm:p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium leading-snug text-[#D7DEF5] sm:text-[13px]">
+                <span className="text-[12px] font-medium leading-snug text-[#A8B0C4] sm:text-[13px]">
                   Wi-Fi chờ duyệt
                 </span>
                 <span
                   className={
                     pendingIpCount > 0
-                      ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#D97706]/30 text-[#FCD34D] sm:h-8 sm:w-8"
-                      : "flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#059669]/25 text-[#6EE7B7] sm:h-8 sm:w-8"
+                      ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-300 sm:h-8 sm:w-8"
+                      : "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-300 sm:h-8 sm:w-8"
                   }
                 >
                   <svg
@@ -910,27 +1020,24 @@ export default function OrganizerPage() {
                 <span className="font-display text-[24px] font-bold tracking-tight text-white sm:text-[28px]">
                   {pendingIpCount}
                 </span>
-                <span className="text-[13px] font-normal text-[#C7CDE2] sm:text-[14px]">
-                  / {activeSessions} phiên IP
+                <span className="text-[13px] font-normal text-[#8E96AB] sm:text-[14px]">
+                  / {activeSessions} phiên
                 </span>
               </div>
-              <div className="mt-1.5 text-[11px] text-[#C7CDE2] sm:text-[12px]">
+              <div className="mt-1.5 text-[11px] text-[#8E96AB] sm:text-[12px]">
                 {pendingIpCount > 0
                   ? "Có ca Wi-Fi chung cần duyệt"
                   : "Không có ca tồn đọng"}
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </header>
 
-      {/* Main Light Workspace Canvas */}
-      <div className="mx-auto max-w-[1160px] px-6 py-9">
-        {/* WAI-ARIA Tablist Navigation */}
+        {/* 3-Tab WAI-ARIA Tablist Navigation */}
         <div
           role="tablist"
-          aria-label="Khu vực điều phối BTC"
-          className="flex flex-wrap gap-6 border-b border-[#E2E8F0] text-[15px]"
+          aria-label="Khu vực điều phối Ban tổ chức"
+          className="mt-8 flex flex-wrap gap-6 border-b border-[#262A36] text-[15px]"
         >
           <button
             id="org-tab-judging"
@@ -944,8 +1051,8 @@ export default function OrganizerPage() {
             }}
             className={
               tab === "judging"
-                ? "inline-flex items-center gap-2 border-b-2 border-[#3350C8] pb-3.5 font-semibold text-[#3350C8]"
-                : "inline-flex items-center gap-2 border-b-2 border-transparent pb-3.5 font-medium text-[#52596E] transition-colors hover:text-[#0B0F1C]"
+                ? "inline-flex items-center gap-2 border-b-2 border-white pb-3.5 font-semibold text-white"
+                : "inline-flex items-center gap-2 border-b-2 border-transparent pb-3.5 font-medium text-[#9BA3B8] transition-colors hover:text-white"
             }
           >
             <svg
@@ -967,8 +1074,8 @@ export default function OrganizerPage() {
             <span
               className={
                 tab === "judging"
-                  ? "rounded-full bg-[#EEF2FF] px-2 py-0.5 font-mono text-[12px] font-semibold text-[#3350C8]"
-                  : "rounded-full bg-[#EEF1F7] px-2 py-0.5 font-mono text-[12px] font-medium text-[#52596E]"
+                  ? "rounded-full bg-white/15 px-2 py-0.5 font-mono text-[12px] font-semibold text-white"
+                  : "rounded-full bg-[#252935] px-2 py-0.5 font-mono text-[12px] font-medium text-[#9BA3B8]"
               }
             >
               {scopedSubmissions.length}
@@ -988,8 +1095,8 @@ export default function OrganizerPage() {
             }}
             className={
               tab === "ip"
-                ? "inline-flex items-center gap-2 border-b-2 border-[#3350C8] pb-3.5 font-semibold text-[#3350C8]"
-                : "inline-flex items-center gap-2 border-b-2 border-transparent pb-3.5 font-medium text-[#52596E] transition-colors hover:text-[#0B0F1C]"
+                ? "inline-flex items-center gap-2 border-b-2 border-white pb-3.5 font-semibold text-white"
+                : "inline-flex items-center gap-2 border-b-2 border-transparent pb-3.5 font-medium text-[#9BA3B8] transition-colors hover:text-white"
             }
           >
             <svg
@@ -1006,12 +1113,54 @@ export default function OrganizerPage() {
               <line x1="9" y1="6.5" x2="9" y2="9.6" />
               <circle cx="9" cy="12" r="0.6" fill="currentColor" />
             </svg>
-            <span>Kiểm soát IP &amp; Clone</span>
+            <span>Kiểm soát IP &amp; trùng lặp</span>
             {pendingIpCount > 0 && (
-              <span className="rounded-full border border-[#FDE68A] bg-[#FEF3C7] px-2.5 py-0.5 text-[12px] font-semibold text-[#92400E]">
+              <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-[12px] font-semibold text-amber-300">
                 {pendingIpCount} chờ duyệt
               </span>
             )}
+          </button>
+
+          <button
+            id="org-tab-suggestions"
+            type="button"
+            role="tab"
+            aria-selected={tab === "suggestions"}
+            aria-controls="org-panel-suggestions"
+            onClick={() => {
+              setTab("suggestions");
+              setNotice(null);
+              setRowError(null);
+            }}
+            className={
+              tab === "suggestions"
+                ? "inline-flex items-center gap-2 border-b-2 border-white pb-3.5 font-semibold text-white"
+                : "inline-flex items-center gap-2 border-b-2 border-transparent pb-3.5 font-medium text-[#9BA3B8] transition-colors hover:text-white"
+            }
+          >
+            <svg
+              viewBox="0 0 18 18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.75}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-4 w-4"
+              aria-hidden="true"
+            >
+              <path d="M9 2.5a5 5 0 0 0-3 9v1.5a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V11.5a5 5 0 0 0-3-9z" />
+              <line x1="7.2" y1="16" x2="10.8" y2="16" />
+            </svg>
+            <span>Đề xuất cuộc thi</span>
+            <span
+              className={
+                tab === "suggestions"
+                  ? "rounded-full bg-white/15 px-2 py-0.5 font-mono text-[12px] font-semibold text-white"
+                  : "rounded-full bg-[#252935] px-2 py-0.5 font-mono text-[12px] font-medium text-[#9BA3B8]"
+              }
+            >
+              {suggestions.length}
+            </span>
           </button>
         </div>
 
@@ -1021,8 +1170,8 @@ export default function OrganizerPage() {
             role={notice.kind === "err" ? "alert" : "status"}
             className={
               notice.kind === "ok"
-                ? "mt-6 flex items-center justify-between gap-4 rounded-[10px] border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 text-[14px] text-[#065F46] shadow-sm"
-                : "mt-6 flex items-center justify-between gap-4 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[14px] text-[#991B1B] shadow-sm"
+                ? "mt-6 flex items-center justify-between gap-4 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 py-3 text-[14px] text-emerald-200"
+                : "mt-6 flex items-center justify-between gap-4 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 text-[14px] text-rose-200"
             }
           >
             <div className="flex items-center gap-2.5">
@@ -1034,7 +1183,7 @@ export default function OrganizerPage() {
                   strokeWidth={2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  className="h-4 w-4 shrink-0 text-[#059669]"
+                  className="h-4 w-4 shrink-0 text-emerald-300"
                   aria-hidden="true"
                 >
                   <circle cx="10" cy="10" r="8" />
@@ -1048,7 +1197,7 @@ export default function OrganizerPage() {
                   strokeWidth={2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  className="h-4 w-4 shrink-0 text-[#DC2626]"
+                  className="h-4 w-4 shrink-0 text-rose-300"
                   aria-hidden="true"
                 >
                   <circle cx="10" cy="10" r="8" />
@@ -1076,11 +1225,11 @@ export default function OrganizerPage() {
             aria-labelledby="org-tab-judging"
             className="mt-7 space-y-9"
           >
-            {/* Demo Simulator & Rebalance Action Toolbar */}
+            {/* Simulator & Rebalance Action Toolbar */}
             {demoToolsEnabled && (
-              <div className="light-card flex flex-col justify-between gap-4 p-4 shadow-[0_1px_2px_rgba(11,15,28,0.04)] lg:flex-row lg:items-center lg:px-5">
+              <div className="dark-card flex flex-col justify-between gap-4 p-4 lg:flex-row lg:items-center lg:px-5">
                 <div className="flex flex-wrap items-center gap-2.5 text-[14px]">
-                  <span className="inline-flex items-center gap-1.5 rounded-md bg-[#F1F5F9] px-2.5 py-1 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#52596E]">
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-[#252935] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#C6CCE0]">
                     <svg
                       viewBox="0 0 16 16"
                       fill="none"
@@ -1088,51 +1237,92 @@ export default function OrganizerPage() {
                       strokeWidth={1.75}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      className="h-3.5 w-3.5 text-[#3350C8]"
+                      className="h-3.5 w-3.5 text-[#93B4FF]"
                       aria-hidden="true"
                     >
                       <polygon points="5 3 13 8 5 13 5 3" />
                     </svg>
                     Mô phỏng
                   </span>
-                  <select
-                    value={simTrack}
-                    onChange={(e) => setSimTrack(e.target.value as TrackId)}
-                    className="field-input w-auto py-2 text-[13px]"
-                    aria-label="Chọn Track nộp thử"
-                  >
-                    {HACK_TRACKS.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        Track: {t.shortLabel}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={simUni}
-                    onChange={(e) => setSimUni(e.target.value)}
-                    className="field-input w-auto py-2 text-[13px]"
-                    aria-label="Chọn trường đội nộp thử"
-                  >
-                    {UNIVERSITIES_LIST.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
+
+                  <div className="relative flex items-center">
+                    <select
+                      value={simTrack}
+                      onChange={(e) => setSimTrack(e.target.value as TrackId)}
+                      style={CLEAN_SELECT_STYLE}
+                      className="dark-input w-auto appearance-none py-2 pr-9 text-[13px]"
+                      aria-label="Chọn Track nộp thử"
+                    >
+                      {HACK_TRACKS.map((t) => (
+                        <option
+                          key={t.id}
+                          value={t.id}
+                          className="bg-[#12141A] text-white"
+                        >
+                          Track: {t.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                    <svg
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={1.8}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="pointer-events-none absolute right-3 h-3.5 w-3.5 text-[#9BA3B8]"
+                      aria-hidden="true"
+                    >
+                      <polyline points="4 6 8 10 12 6" />
+                    </svg>
+                  </div>
+
+                  <div className="relative flex items-center">
+                    <select
+                      value={simUni}
+                      onChange={(e) => setSimUni(e.target.value)}
+                      style={CLEAN_SELECT_STYLE}
+                      className="dark-input w-auto appearance-none py-2 pr-9 text-[13px]"
+                      aria-label="Chọn trường đội nộp thử"
+                    >
+                      {UNIVERSITIES_LIST.map((u) => (
+                        <option
+                          key={u}
+                          value={u}
+                          className="bg-[#12141A] text-white"
+                        >
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                    <svg
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={1.8}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="pointer-events-none absolute right-3 h-3.5 w-3.5 text-[#9BA3B8]"
+                      aria-hidden="true"
+                    >
+                      <polyline points="4 6 8 10 12 6" />
+                    </svg>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={handleSimAdd}
-                    className="btn-cobalt py-2 text-[13px]"
+                    onClick={() => void handleSimAdd()}
+                    className="dark-btn-primary py-2 text-[13px]"
                   >
                     + Nộp thử 1 bài
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 border-t border-[#EAEDF4] pt-3 lg:border-t-0 lg:pt-0">
+                <div className="flex flex-wrap items-center gap-2 border-t border-[#262A36] pt-3 lg:border-t-0 lg:pt-0">
                   <button
                     type="button"
-                    onClick={() => handleRebalance(false)}
-                    className="btn-light-outline py-2 text-[13px]"
+                    onClick={() => void handleRebalance(false)}
+                    className="dark-btn-outline py-2 text-[13px]"
                   >
                     <svg
                       viewBox="0 0 16 16"
@@ -1141,7 +1331,7 @@ export default function OrganizerPage() {
                       strokeWidth={1.75}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      className="h-3.5 w-3.5 text-[#3350C8]"
+                      className="h-3.5 w-3.5 text-[#93B4FF]"
                       aria-hidden="true"
                     >
                       <polyline points="11 2.5 13.5 5 11 7.5" />
@@ -1153,8 +1343,8 @@ export default function OrganizerPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleRebalance(true)}
-                    className="btn-light-outline py-2 text-[13px] text-[#52596E]"
+                    onClick={() => void handleRebalance(true)}
+                    className="dark-btn-outline py-2 text-[13px] text-[#A8B0C4]"
                   >
                     Chia lại tất cả
                   </button>
@@ -1166,24 +1356,24 @@ export default function OrganizerPage() {
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <h2 className="text-[18px] font-semibold text-[#0B0F1C]">
+                  <h2 className="text-[18px] font-semibold text-white">
                     Tải chấm của Hội đồng Giám khảo
                   </h2>
-                  <span className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 font-mono text-[12px] font-semibold text-[#3350C8]">
+                  <span className="rounded-full border border-[#6C86FF]/35 bg-[#3350C8]/25 px-2.5 py-0.5 font-mono text-[12px] font-semibold text-[#C6D2FF]">
                     {judges.length}
                   </span>
                 </div>
-                <div className="flex items-center gap-4 text-[12px] text-[#52596E]">
+                <div className="flex items-center gap-4 text-[12px] text-[#9BA3B8]">
                   <span className="inline-flex items-center gap-1.5">
                     <span
-                      className="h-2 w-2 rounded-full bg-[#3350C8]"
+                      className="h-2 w-2 rounded-full bg-[#6C86FF]"
                       aria-hidden="true"
                     />
                     Khả dụng
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span
-                      className="h-2 w-2 rounded-full bg-[#DC2626]"
+                      className="h-2 w-2 rounded-full bg-rose-500"
                       aria-hidden="true"
                     />
                     Đạt trần tải
@@ -1209,8 +1399,8 @@ export default function OrganizerPage() {
                       key={j.id}
                       className={
                         atCapacity
-                          ? "rounded-[12px] border border-[#FECACA] bg-white p-4 shadow-[0_1px_2px_rgba(11,15,28,0.04)]"
-                          : "light-card p-4 shadow-[0_1px_2px_rgba(11,15,28,0.04)] transition-colors hover:border-[#CBD5E1]"
+                          ? "rounded-2xl border border-rose-500/45 bg-[#1B1E26] p-4"
+                          : "dark-card p-4 transition-colors hover:border-[#47516B]"
                       }
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -1218,18 +1408,18 @@ export default function OrganizerPage() {
                           <div
                             className={
                               atCapacity
-                                ? "mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FEE2E2] text-[12px] font-bold text-[#B91C1C] ring-1 ring-[#FCA5A5]"
-                                : "mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#EEF2FF] text-[12px] font-bold text-[#3350C8] ring-1 ring-[#C7D2FE]"
+                                ? "mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-500/20 text-[12px] font-bold text-rose-200 ring-1 ring-rose-400/45"
+                                : "mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 text-[12px] font-bold text-indigo-200 ring-1 ring-indigo-400/40"
                             }
                             aria-hidden="true"
                           >
                             {initials}
                           </div>
                           <div className="min-w-0">
-                            <div className="text-[14px] font-semibold leading-snug text-[#0B0F1C]">
+                            <div className="text-[14px] font-semibold leading-snug text-white">
                               {j.name}
                             </div>
-                            <div className="mt-0.5 text-[12px] leading-snug text-[#52596E]">
+                            <div className="mt-0.5 text-[12px] leading-snug text-[#9BA3B8]">
                               {j.organization} ·{" "}
                               {shortSchoolLabel(j.affiliationUniversity)}
                             </div>
@@ -1239,57 +1429,100 @@ export default function OrganizerPage() {
                         <span
                           className={
                             atCapacity
-                              ? "shrink-0 rounded-full border border-[#FECACA] bg-[#FEE2E2] px-2 py-0.5 font-mono text-[12px] font-semibold text-[#B91C1C] tabular-nums"
-                              : "shrink-0 rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 font-mono text-[12px] font-semibold text-[#3350C8] tabular-nums"
+                              ? "shrink-0 rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 font-mono text-[12px] font-semibold text-rose-300 tabular-nums"
+                              : "shrink-0 rounded-full border border-[#6C86FF]/35 bg-[#3350C8]/25 px-2 py-0.5 font-mono text-[12px] font-semibold text-[#C6D2FF] tabular-nums"
                           }
                         >
                           {count}/{j.maxCapacity}
                         </span>
                       </div>
 
-                      {/* Track Tags */}
                       <div className="mt-3.5 flex flex-wrap gap-1.5">
                         {j.tracks.map((tr) => (
                           <span
                             key={tr}
-                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${TRACK_BADGE[tr]}`}
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${TRACK_DARK_BADGE[tr]}`}
                           >
                             {TRACK_MAP[tr].shortLabel}
                           </span>
                         ))}
                       </div>
 
-                      {/* Smooth Capacity Progress Bar */}
+                      <div className="mt-3.5 border-t border-[#262A36] pt-3">
+                        <label className="block text-[11px] font-medium text-[#A8B0C4]">
+                          Tài khoản email giám khảo
+                          <input
+                            autoComplete="email"
+                            className="mt-1.5 w-full rounded-lg border border-[#343A4A] bg-[#14161A] px-3 py-2 text-[12px] text-white outline-none placeholder:text-[#777F93] focus:border-[#6C86FF]"
+                            onChange={(event) =>
+                              setJudgeEmailDrafts((current) => ({
+                                ...current,
+                                [j.id]: event.target.value,
+                              }))
+                            }
+                            placeholder="ten@donvi.edu.vn"
+                            type="email"
+                            value={judgeEmailDrafts[j.id] ?? j.email ?? ""}
+                          />
+                        </label>
+                        <button
+                          className="mt-2 inline-flex min-h-9 w-full items-center justify-center rounded-lg border border-[#6C86FF]/40 bg-[#3350C8]/20 px-3 py-2 text-[11px] font-semibold text-[#DCE2F7] transition hover:bg-[#3350C8]/35 disabled:cursor-not-allowed disabled:opacity-50"
+                          disabled={
+                            invitingJudgeId === j.id ||
+                            !(
+                              judgeEmailDrafts[j.id] ??
+                              j.email ??
+                              ""
+                            ).trim()
+                          }
+                          onClick={() => void handleInviteJudge(j)}
+                          type="button"
+                        >
+                          {invitingJudgeId === j.id
+                            ? "Đang lưu..."
+                            : j.email
+                              ? "Cập nhật email giám khảo"
+                              : "Gắn email với hồ sơ giám khảo"}
+                        </button>
+                        {j.email && (
+                          <p className="mt-1.5 text-[10px] text-emerald-300">
+                            Đã gắn email · Tạo tài khoản Firebase riêng cho giám khảo. Bài được giao sẽ hiện trong{" "}
+                            <Link className="underline" href="/judge">
+                              cổng giám khảo
+                            </Link>
+                          </p>
+                        )}
+                      </div>
+
                       <div
                         role="progressbar"
                         aria-label={`Tải chấm của giám khảo ${j.name}`}
                         aria-valuenow={pct}
                         aria-valuemin={0}
                         aria-valuemax={100}
-                        className="mt-3.5 h-2 overflow-hidden rounded-full bg-[#E8ECF4]"
+                        className="mt-3.5 h-2 overflow-hidden rounded-full bg-[#262B38]"
                       >
                         <div
                           className="h-full rounded-full transition-all duration-300"
                           style={{
                             width: `${pct}%`,
-                            backgroundColor: atCapacity ? "#DC2626" : "#3350C8",
+                            backgroundColor: atCapacity ? "#F43F5E" : "#6C86FF",
                           }}
                         />
                       </div>
 
-                      {/* Compact Assigned Submission ID Chips */}
                       <div className="mt-3.5 flex flex-wrap gap-1.5">
                         {assigned.length > 0 ? (
                           assigned.map((a) => (
                             <span
                               key={a.id}
-                              className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[11px] font-medium text-[#334155]"
+                              className="rounded border border-[#2D3240] bg-[#14161A] px-2 py-0.5 font-mono text-[11px] font-medium text-[#C6CCE0]"
                             >
                               {a.id}
                             </span>
                           ))
                         ) : (
-                          <span className="text-[12px] text-[#52596E]">
+                          <span className="text-[12px] text-[#8E96AB]">
                             Chưa có bài phân công
                           </span>
                         )}
@@ -1304,20 +1537,37 @@ export default function OrganizerPage() {
             <div>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-[18px] font-semibold text-[#0B0F1C]">
+                  <h2 className="text-[18px] font-semibold text-white">
                     Phân công chấm chéo (2 giám khảo / bài)
                   </h2>
+                  <p className="mt-1 text-[12px] text-[#9BA3B8]">
+                    Gắn email giám khảo ở hồ sơ bên trên; kết quả sẽ hiện tại
+                    đây sau khi họ lưu phiếu chấm.
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5 text-[13px]">
+                  <Link
+                    className="dark-btn-outline py-1.5 text-[12px]"
+                    href="/judge/login"
+                  >
+                    Mở cổng giám khảo
+                  </Link>
+                  <button
+                    className="dark-btn-outline py-1.5 text-[12px]"
+                    onClick={() => void loadDashboard()}
+                    type="button"
+                  >
+                    Làm mới kết quả
+                  </button>
                   <button
                     type="button"
                     aria-pressed={trackFilter === "all"}
                     onClick={() => setTrackFilter("all")}
                     className={
                       trackFilter === "all"
-                        ? "rounded-[7px] bg-[#0B0F1C] px-3 py-1.5 font-semibold text-white shadow-sm"
-                        : "rounded-[7px] border border-[#D8DCE8] bg-white px-3 py-1.5 font-medium text-[#52596E] transition-colors hover:border-[#3350C8]/50 hover:text-[#0B0F1C]"
+                        ? "rounded-lg bg-white px-3 py-1.5 font-semibold text-[#0B0F1C]"
+                        : "rounded-lg border border-[#2D3240] bg-[#1B1E26] px-3 py-1.5 font-medium text-[#A8B0C4] transition-colors hover:border-[#4B556F] hover:text-white"
                     }
                   >
                     Tất cả ({scopedSubmissions.length})
@@ -1330,8 +1580,8 @@ export default function OrganizerPage() {
                       onClick={() => setTrackFilter(t.id)}
                       className={
                         trackFilter === t.id
-                          ? "rounded-[7px] bg-[#0B0F1C] px-3 py-1.5 font-semibold text-white shadow-sm"
-                          : "rounded-[7px] border border-[#D8DCE8] bg-white px-3 py-1.5 font-medium text-[#52596E] transition-colors hover:border-[#3350C8]/50 hover:text-[#0B0F1C]"
+                          ? "rounded-lg bg-white px-3 py-1.5 font-semibold text-[#0B0F1C]"
+                          : "rounded-lg border border-[#2D3240] bg-[#1B1E26] px-3 py-1.5 font-medium text-[#A8B0C4] transition-colors hover:border-[#4B556F] hover:text-white"
                       }
                     >
                       {t.shortLabel} ({metrics.perTrackCounts[t.id]})
@@ -1341,8 +1591,8 @@ export default function OrganizerPage() {
               </div>
 
               {metrics.understaffedCount > 0 && (
-                <div className="mt-3.5 flex flex-col justify-between gap-3 rounded-[10px] border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 sm:flex-row sm:items-center">
-                  <div className="flex items-start gap-2.5 text-[13px] font-medium text-[#92400E]">
+                <div className="mt-3.5 flex flex-col justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 sm:flex-row sm:items-center">
+                  <div className="flex items-start gap-2.5 text-[13px] font-medium text-amber-200">
                     <svg
                       viewBox="0 0 20 20"
                       fill="none"
@@ -1350,7 +1600,7 @@ export default function OrganizerPage() {
                       strokeWidth={1.9}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]"
+                      className="mt-0.5 h-4 w-4 shrink-0 text-amber-300"
                       aria-hidden="true"
                     >
                       <path d="M10 3L2.6 16.2a1 1 0 0 0 .86 1.5h13.08a1 1 0 0 0 .86-1.5L10 3z" />
@@ -1359,16 +1609,16 @@ export default function OrganizerPage() {
                     </svg>
                     <span>
                       <strong>{metrics.understaffedCount} bài</strong> đang thiếu
-                      giám khảo trong Track (do COI hoặc đầy tải) — có thể chọn
-                      thủ công ở cột dự phòng hoặc để hệ thống bù chéo Track tự
-                      động.
+                      giám khảo trong Track (do trùng trường/cố vấn hoặc đầy
+                      tải) — có thể chọn thủ công ở cột dự phòng hoặc để hệ
+                      thống bù chéo Track tự động.
                     </span>
                   </div>
                   <button
                     type="button"
                     disabled={fillBackupsBusy}
                     onClick={() => void handleFillBackups()}
-                    className="btn-cobalt shrink-0 whitespace-nowrap py-2 text-[13px] disabled:opacity-60"
+                    className="dark-btn-primary shrink-0 whitespace-nowrap py-2 text-[13px]"
                   >
                     {fillBackupsBusy
                       ? "Đang phân bổ..."
@@ -1378,23 +1628,23 @@ export default function OrganizerPage() {
               )}
 
               {visibleSubmissions.length === 0 ? (
-                <div className="light-card mt-4 p-12 text-center">
-                  <p className="text-[15px] font-semibold text-[#0B0F1C]">
+                <div className="dark-card mt-4 p-12 text-center">
+                  <p className="text-[15px] font-semibold text-white">
                     Chưa có bài nộp nào cho bộ lọc này
                   </p>
                   <button
                     type="button"
                     onClick={() => setTrackFilter("all")}
-                    className="btn-light-outline mt-4"
+                    className="dark-btn-outline mt-4"
                   >
                     Xem tất cả Track
                   </button>
                 </div>
               ) : (
-                <div className="light-card mt-4 overflow-x-auto shadow-[0_1px_2px_rgba(11,15,28,0.04)]">
-                  <table className="w-full min-w-[820px] text-left text-[14px]">
+                <div className="dark-card mt-4 overflow-x-auto">
+                  <table className="w-full min-w-[840px] text-left text-[14px]">
                     <thead>
-                      <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[12px] uppercase tracking-[0.04em] text-[#52596E]">
+                      <tr className="border-b border-[#262A36] bg-[#171A22] text-[11px] uppercase tracking-wider text-[#8E96AB]">
                         <th className="px-5 py-3.5 font-semibold">
                           Đội &amp; Dự án
                         </th>
@@ -1403,16 +1653,20 @@ export default function OrganizerPage() {
                           2 Giám khảo
                         </th>
                         <th className="px-5 py-3.5 font-semibold">
-                          Kiểm tra COI
+                          Trùng trường / cố vấn
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EAEDF4] bg-white">
+                    <tbody className="divide-y divide-[#262A36]">
                       {visibleSubmissions.map((sub) => {
                         const compTitle =
                           INITIAL_COMPETITIONS.find(
                             (c) => c.id === sub.competitionId
                           )?.title ?? sub.competitionId;
+                        const submittedEvaluations = evaluations.filter(
+                          (evaluation) =>
+                            evaluation.submissionId === sub.id
+                        );
                         const pool = judges.filter((j) =>
                           j.tracks.includes(sub.trackId)
                         );
@@ -1431,21 +1685,21 @@ export default function OrganizerPage() {
                         return (
                           <tr
                             key={sub.id}
-                            className="align-top transition-colors hover:bg-[#FAFBFF]"
+                            className="align-top transition-colors hover:bg-white/[0.02]"
                           >
                             <td className="px-5 py-4">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="rounded bg-[#EEF2FF] px-2 py-0.5 font-mono text-[12px] font-semibold text-[#3350C8]">
+                                <span className="rounded bg-[#3350C8]/25 px-2 py-0.5 font-mono text-[12px] font-semibold text-[#C6D2FF]">
                                   {sub.id}
                                 </span>
-                                <span className="text-[15px] font-semibold text-[#0B0F1C]">
+                                <span className="text-[15px] font-semibold text-white">
                                   {sub.teamName}
                                 </span>
-                                <span className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-medium text-[#52596E]">
+                                <span className="rounded-md border border-[#2D3240] bg-[#14161A] px-2 py-0.5 text-[11px] font-medium text-[#A8B0C4]">
                                   {compTitle}
                                 </span>
                                 {sub.isManualLocked && (
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-[#FDE68A] bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold text-[#92400E]">
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
                                     <svg
                                       viewBox="0 0 14 14"
                                       fill="none"
@@ -1469,10 +1723,67 @@ export default function OrganizerPage() {
                                   </span>
                                 )}
                               </div>
-                              <div className="mt-1 text-[14px] font-medium text-[#1E293B]">
+                              <div className="mt-1 text-[14px] font-medium text-[#D1D6E4]">
                                 {sub.projectTitle}
                               </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-[#52596E]">
+                              {submittedEvaluations.length > 0 && (
+                                <div className="mt-2 rounded-lg border border-[#2D3240] bg-[#14161A] px-3 py-2">
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                                    <span className="font-semibold text-[#DCE2F7]">
+                                      {submittedEvaluations.length}/
+                                      {sub.assignedJudgeIds.length} phiếu chấm
+                                    </span>
+                                    <span className="text-[#A8B0C4]">
+                                      Điểm TB tiêu chí:{" "}
+                                      {(
+                                        submittedEvaluations.reduce(
+                                          (total, evaluation) =>
+                                            total +
+                                            evaluation.scores.reduce(
+                                              (sum, score) => sum + score,
+                                              0
+                                            ) /
+                                              Math.max(
+                                                evaluation.scores.length,
+                                                1
+                                              ),
+                                          0
+                                        ) / submittedEvaluations.length
+                                      ).toFixed(1)}
+                                      /10
+                                    </span>
+                                  </div>
+                                  <div className="mt-2 flex flex-wrap gap-1.5">
+                                    {submittedEvaluations.map((evaluation) => {
+                                      const judge = judges.find(
+                                        (candidate) =>
+                                          candidate.id === evaluation.judgeId
+                                      );
+                                      return (
+                                        <div
+                                          className="rounded-lg border border-[#3A4154] bg-[#1B1E26] px-2.5 py-1.5 text-[10px] text-[#C6CCE0]"
+                                          key={evaluation.id}
+                                        >
+                                          <p>
+                                            {judge?.name ?? "Giám khảo"}:{" "}
+                                            {
+                                              JUDGE_CLASSIFICATION_LABELS[
+                                                evaluation.classification
+                                              ]
+                                            }
+                                          </p>
+                                          {evaluation.comment && (
+                                            <p className="mt-1 max-w-[360px] whitespace-normal text-[#9BA3B8]">
+                                              {evaluation.comment}
+                                            </p>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-[#8E96AB]">
                                 <span>{sub.university}</span>
                                 <span aria-hidden="true">·</span>
                                 <span className="font-mono">
@@ -1483,7 +1794,7 @@ export default function OrganizerPage() {
 
                             <td className="px-5 py-4">
                               <span
-                                className={`inline-block whitespace-nowrap rounded-md border px-2.5 py-1 text-[12px] font-semibold ${TRACK_BADGE[sub.trackId]}`}
+                                className={`inline-block whitespace-nowrap rounded-md border px-2.5 py-1 text-[12px] font-semibold ${TRACK_DARK_BADGE[sub.trackId]}`}
                               >
                                 {TRACK_MAP[sub.trackId].shortLabel}
                               </span>
@@ -1504,101 +1815,145 @@ export default function OrganizerPage() {
                                       className="flex items-center gap-2"
                                     >
                                       <span
-                                        className="w-7 shrink-0 font-mono text-[11px] font-semibold text-[#52596E]"
+                                        className="w-7 shrink-0 font-mono text-[11px] font-semibold text-[#8E96AB]"
                                         aria-hidden="true"
                                       >
                                         GK{i + 1}
                                       </span>
-                                      <select
-                                        value={jid}
-                                        onChange={(e) =>
-                                          handleSwapOrBackup(
-                                            sub.id,
-                                            e.target.value,
-                                            jid,
-                                            "swap"
-                                          )
-                                        }
-                                        className="field-input w-[240px] truncate whitespace-nowrap py-1.5 text-[13px]"
-                                        aria-label={`Giám khảo ${i + 1} cho bài ${sub.id}`}
-                                      >
-                                        {selectedOutsidePool && (
-                                          <option
-                                            key={selectedOutsidePool.id}
-                                            value={selectedOutsidePool.id}
-                                          >
-                                            {selectedOutsidePool.name} ·{" "}
-                                            {shortSchoolLabel(
-                                              selectedOutsidePool.affiliationUniversity
-                                            )}{" "}
-                                            (
-                                            {loadMap[selectedOutsidePool.id] ??
-                                              0}
-                                            /{selectedOutsidePool.maxCapacity})
-                                            (Dự phòng)
-                                          </option>
-                                        )}
-                                        {pool.map((pj) => (
-                                          <option key={pj.id} value={pj.id}>
-                                            {pj.name} ·{" "}
-                                            {shortSchoolLabel(
-                                              pj.affiliationUniversity
-                                            )}{" "}
-                                            ({loadMap[pj.id] ?? 0}/
-                                            {pj.maxCapacity})
-                                          </option>
-                                        ))}
-                                      </select>
+                                      <div className="relative flex items-center">
+                                        <select
+                                          value={jid}
+                                          onChange={(e) =>
+                                            void handleSwapOrBackup(
+                                              sub.id,
+                                              e.target.value,
+                                              jid,
+                                              "swap"
+                                            )
+                                          }
+                                          style={CLEAN_SELECT_STYLE}
+                                          className="dark-input w-[240px] appearance-none truncate whitespace-nowrap py-1.5 pr-8 text-[13px]"
+                                          aria-label={`Giám khảo ${i + 1} cho bài ${sub.id}`}
+                                        >
+                                          {selectedOutsidePool && (
+                                            <option
+                                              key={selectedOutsidePool.id}
+                                              value={selectedOutsidePool.id}
+                                              className="bg-[#12141A] text-white"
+                                            >
+                                              {selectedOutsidePool.name} ·{" "}
+                                              {shortSchoolLabel(
+                                                selectedOutsidePool.affiliationUniversity
+                                              )}{" "}
+                                              (
+                                              {loadMap[
+                                                selectedOutsidePool.id
+                                              ] ?? 0}
+                                              /
+                                              {selectedOutsidePool.maxCapacity})
+                                              (Dự phòng)
+                                            </option>
+                                          )}
+                                          {pool.map((pj) => (
+                                            <option
+                                              key={pj.id}
+                                              value={pj.id}
+                                              className="bg-[#12141A] text-white"
+                                            >
+                                              {pj.name} ·{" "}
+                                              {shortSchoolLabel(
+                                                pj.affiliationUniversity
+                                              )}{" "}
+                                              ({loadMap[pj.id] ?? 0}/
+                                              {pj.maxCapacity})
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <svg
+                                          viewBox="0 0 16 16"
+                                          fill="none"
+                                          stroke="currentColor"
+                                          strokeWidth={1.8}
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                          className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[#9BA3B8]"
+                                          aria-hidden="true"
+                                        >
+                                          <polyline points="4 6 8 10 12 6" />
+                                        </svg>
+                                      </div>
                                     </div>
                                   );
                                 })}
 
-                                {/* Backup judge slot when Track hit COI/capacity saturation */}
+                                {/* Backup judge slot */}
                                 {sub.assignedJudgeIds.length < 2 && (
                                   <div className="flex items-center gap-2">
                                     <span
-                                      className="w-7 shrink-0 font-mono text-[11px] font-semibold text-[#B45309]"
+                                      className="w-7 shrink-0 font-mono text-[11px] font-semibold text-amber-300"
                                       aria-hidden="true"
                                     >
                                       DP
                                     </span>
-                                    <select
-                                      defaultValue=""
-                                      onChange={(e) => {
-                                        if (e.target.value) {
-                                          void handleSwapOrBackup(
-                                            sub.id,
-                                            e.target.value,
-                                            undefined,
-                                            "add_backup"
-                                          );
-                                          e.target.value = "";
-                                        }
-                                      }}
-                                      className="field-input w-[240px] truncate whitespace-nowrap border-[#F59E0B] bg-[#FFFBEB] py-1.5 text-[13px] font-medium text-[#92400E]"
-                                      aria-label={`Thêm giám khảo dự phòng cho bài ${sub.id}`}
-                                    >
-                                      <option value="">
-                                        + Thêm giám khảo dự phòng...
-                                      </option>
-                                      {backupPool.map((bj) => (
-                                        <option key={bj.id} value={bj.id}>
-                                          {bj.name} ·{" "}
-                                          {shortSchoolLabel(
-                                            bj.affiliationUniversity
-                                          )}{" "}
-                                          ({loadMap[bj.id] ?? 0}/
-                                          {bj.maxCapacity})
+                                    <div className="relative flex items-center">
+                                      <select
+                                        defaultValue=""
+                                        onChange={(e) => {
+                                          if (e.target.value) {
+                                            void handleSwapOrBackup(
+                                              sub.id,
+                                              e.target.value,
+                                              undefined,
+                                              "add_backup"
+                                            );
+                                            e.target.value = "";
+                                          }
+                                        }}
+                                        style={CLEAN_SELECT_STYLE}
+                                        className="dark-input w-[240px] appearance-none truncate whitespace-nowrap border-amber-500/60 bg-amber-500/10 py-1.5 pr-8 text-[13px] font-medium text-amber-200"
+                                        aria-label={`Thêm giám khảo dự phòng cho bài ${sub.id}`}
+                                      >
+                                        <option
+                                          value=""
+                                          className="bg-[#12141A] text-amber-200"
+                                        >
+                                          + Thêm giám khảo dự phòng...
                                         </option>
-                                      ))}
-                                    </select>
+                                        {backupPool.map((bj) => (
+                                          <option
+                                            key={bj.id}
+                                            value={bj.id}
+                                            className="bg-[#12141A] text-white"
+                                          >
+                                            {bj.name} ·{" "}
+                                            {shortSchoolLabel(
+                                              bj.affiliationUniversity
+                                            )}{" "}
+                                            ({loadMap[bj.id] ?? 0}/
+                                            {bj.maxCapacity})
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <svg
+                                        viewBox="0 0 16 16"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth={1.8}
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-amber-300"
+                                        aria-hidden="true"
+                                      >
+                                        <polyline points="4 6 8 10 12 6" />
+                                      </svg>
+                                    </div>
                                   </div>
                                 )}
 
                                 {rowError?.subId === sub.id && (
                                   <div
                                     role="alert"
-                                    className="flex max-w-[276px] items-start gap-2 rounded-[7px] border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[12px] font-medium text-[#991B1B]"
+                                    className="flex max-w-[276px] items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-[12px] font-medium text-rose-200"
                                   >
                                     <svg
                                       viewBox="0 0 16 16"
@@ -1607,7 +1962,7 @@ export default function OrganizerPage() {
                                       strokeWidth={1.9}
                                       strokeLinecap="round"
                                       strokeLinejoin="round"
-                                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#DC2626]"
+                                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300"
                                       aria-hidden="true"
                                     >
                                       <path d="M8 2.2L1.8 13a.8.8 0 0 0 .7 1.2h11a.8.8 0 0 0 .7-1.2L8 2.2z" />
@@ -1627,7 +1982,7 @@ export default function OrganizerPage() {
 
                             <td className="px-5 py-4 text-[13px]">
                               {sub.coiAvoidedNames.length > 0 ? (
-                                <div className="inline-flex max-w-[230px] items-start gap-1.5 rounded-[8px] border border-[#E9D5FF] bg-[#F3E8FF] px-2.5 py-1.5 font-medium text-[#6B21A8]">
+                                <div className="inline-flex max-w-[240px] items-start gap-1.5 rounded-lg border border-purple-400/35 bg-purple-500/15 px-2.5 py-1.5 font-medium text-purple-200">
                                   <svg
                                     viewBox="0 0 16 16"
                                     fill="none"
@@ -1635,7 +1990,7 @@ export default function OrganizerPage() {
                                     strokeWidth={1.8}
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
-                                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7E22CE]"
+                                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-purple-300"
                                     aria-hidden="true"
                                   >
                                     <path d="M8 1.8l5 2v3.8c0 3.2-2.1 5.9-5 6.8-2.9-.9-5-3.6-5-6.8V3.8l5-2z" />
@@ -1646,7 +2001,7 @@ export default function OrganizerPage() {
                                   </span>
                                 </div>
                               ) : (
-                                <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-1 font-medium text-[#047857]">
+                                <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-200">
                                   <svg
                                     viewBox="0 0 16 16"
                                     fill="none"
@@ -1654,7 +2009,7 @@ export default function OrganizerPage() {
                                     strokeWidth={1.9}
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
-                                    className="h-3.5 w-3.5 text-[#059669]"
+                                    className="h-3.5 w-3.5 text-emerald-300"
                                     aria-hidden="true"
                                   >
                                     <circle cx="8" cy="8" r="6" />
@@ -1684,9 +2039,9 @@ export default function OrganizerPage() {
             className="mt-7 space-y-5"
           >
             {/* Policy & Queue Summary Banner */}
-            <div className="light-card flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
+            <div className="dark-card flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
               <div className="flex items-start gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[9px] bg-[#EEF2FF] text-[#3350C8]">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300">
                   <svg
                     viewBox="0 0 20 20"
                     fill="none"
@@ -1702,13 +2057,13 @@ export default function OrganizerPage() {
                     <circle cx="10" cy="13.2" r="0.6" fill="currentColor" />
                   </svg>
                 </div>
-                <p className="text-[14px] leading-relaxed text-[#52596E]">
+                <p className="text-[14px] leading-relaxed text-[#A8B0C4]">
                   Các ca trùng{" "}
-                  <strong className="font-semibold text-[#0B0F1C]">
+                  <strong className="font-semibold text-white">
                     IP + cùng thiết bị
                   </strong>{" "}
-                  hoặc lách email alias đã được chặn cứng tự động. Chỉ các ca{" "}
-                  <strong className="font-semibold text-[#0B0F1C]">
+                  hoặc trùng email đăng ký đã được chặn tự động. Chỉ các ca{" "}
+                  <strong className="font-semibold text-white">
                     trùng IP nhưng khác thiết bị
                   </strong>{" "}
                   (Wi-Fi KTX / trường học) mới cần BTC duyệt hoặc thu hồi phiên
@@ -1717,20 +2072,20 @@ export default function OrganizerPage() {
               </div>
 
               <div className="flex shrink-0 flex-wrap gap-2 text-[12px] font-semibold">
-                <span className="rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1 text-[#92400E]">
+                <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-3 py-1 text-amber-200">
                   {scopedPendingCount} chờ duyệt
                 </span>
-                <span className="rounded-full border border-[#FECACA] bg-[#FEF2F2] px-3 py-1 text-[#B91C1C]">
+                <span className="rounded-full border border-rose-500/35 bg-rose-500/15 px-3 py-1 text-rose-200">
                   {scopedBlockedCount} đã chặn
                 </span>
-                <span className="rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1 text-[#047857]">
+                <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-emerald-200">
                   {scopedApprovedCount} đã duyệt
                 </span>
               </div>
             </div>
 
             {scopedAlerts.length === 0 ? (
-              <div className="light-card p-12 text-center text-[15px] text-[#52596E]">
+              <div className="dark-card p-12 text-center text-[15px] text-[#9BA3B8]">
                 Chưa có cảnh báo IP nào cho sự kiện này.
               </div>
             ) : (
@@ -1744,28 +2099,27 @@ export default function OrganizerPage() {
                     alert.deviceLabel === alert.matchedDeviceLabel;
 
                   const accentBorderClass = isApproved
-                    ? "border-l-4 border-l-[#059669]"
+                    ? "border-l-4 border-l-emerald-500"
                     : isBlocked
-                      ? "border-l-4 border-l-[#DC2626]"
-                      : "border-l-4 border-l-[#D97706]";
+                      ? "border-l-4 border-l-rose-500"
+                      : "border-l-4 border-l-amber-500";
 
                   return (
                     <article
                       key={alert.id}
-                      className={`light-card overflow-hidden p-5 shadow-[0_1px_2px_rgba(11,15,28,0.04)] sm:p-6 ${accentBorderClass}`}
+                      className={`dark-card overflow-hidden p-5 sm:p-6 ${accentBorderClass}`}
                     >
                       <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-start">
                         <div className="min-w-0 flex-1 space-y-3.5">
-                          {/* Status Metadata Row */}
                           <div className="flex flex-wrap items-center gap-2 text-[12px]">
-                            <span className="rounded bg-[#EEF2FF] px-2 py-0.5 font-mono font-semibold text-[#3350C8]">
+                            <span className="rounded bg-[#3350C8]/25 px-2 py-0.5 font-mono font-semibold text-[#C6D2FF]">
                               {alert.id}
                             </span>
                             <span
                               className={
                                 !isSharedWifi
-                                  ? "rounded-full border border-[#FECACA] bg-[#FEE2E2] px-2.5 py-0.5 font-semibold text-[#B91C1C]"
-                                  : "rounded-full border border-[#FDE68A] bg-[#FEF3C7] px-2.5 py-0.5 font-semibold text-[#92400E]"
+                                  ? "rounded-full border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 font-semibold text-rose-200"
+                                  : "rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-200"
                               }
                             >
                               {!isSharedWifi
@@ -1775,10 +2129,10 @@ export default function OrganizerPage() {
                             <span
                               className={
                                 isApproved
-                                  ? "rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-0.5 font-semibold text-[#047857]"
+                                  ? "rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-200"
                                   : alert.status === "BLOCKED_CONFIRMED"
-                                    ? "rounded-full border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-0.5 font-semibold text-[#B91C1C]"
-                                    : "rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 font-semibold text-[#92400E]"
+                                    ? "rounded-full border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 font-semibold text-rose-200"
+                                    : "rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-200"
                               }
                             >
                               {alert.status === "PENDING"
@@ -1788,68 +2142,67 @@ export default function OrganizerPage() {
                                   : "Đã duyệt Wi-Fi chung"}
                             </span>
                             {alert.attemptsCount && alert.attemptsCount > 1 && (
-                              <span className="rounded-full border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-0.5 font-mono font-semibold text-[#B91C1C]">
+                              <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 font-mono font-semibold text-rose-200">
                                 ×{alert.attemptsCount} lần thử
                               </span>
                             )}
-                            <span className="font-mono text-[#52596E]">
+                            <span className="font-mono text-[#8E96AB]">
                               · {formatIsoTime(alert.createdAt)}
                             </span>
                           </div>
 
-                          {/* Suspect Headline */}
-                          <div className="text-[16px] font-semibold text-[#0B0F1C]">
+                          <div className="text-[16px] font-semibold text-white">
                             {alert.suspectName}{" "}
-                            <span className="break-all font-mono text-[13px] font-normal text-[#52596E]">
+                            <span className="break-all font-mono text-[13px] font-normal text-[#9BA3B8]">
                               ({alert.suspectEmail})
                             </span>{" "}
                             <span
-                              className="text-[#52596E]"
+                              className="text-[#8E96AB]"
                               aria-hidden="true"
                             >
                               →
                             </span>{" "}
                             đội{" "}
-                            <span className="text-[#3350C8]">
+                            <span className="text-[#93B4FF]">
                               {alert.targetTeamName}
                             </span>
                           </div>
 
                           {/* Side-by-Side IP / Device Comparison Panel */}
                           <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="rounded-[9px] border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-[13px]">
-                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-[#52596E]">
+                            <div className="rounded-xl border border-[#262A36] bg-[#14161A] p-3.5 text-[13px]">
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#8E96AB]">
                                 <span>Phiên bị gắn cờ</span>
-                                <span className="shrink-0 font-mono text-[#0B0F1C]">
+                                <span className="shrink-0 font-mono text-white">
                                   {alert.ipAddress}
                                 </span>
                               </div>
-                              <div className="mt-2 space-y-1 text-[#334155]">
+                              <div className="mt-2 space-y-1 text-[#C6CCE0]">
                                 <div>
-                                  <span className="text-[#52596E]">Mạng: </span>
-                                  <strong className="font-medium text-[#0B0F1C]">
+                                  <span className="text-[#8E96AB]">Mạng: </span>
+                                  <strong className="font-medium text-white">
                                     {alert.networkLabel}
                                   </strong>
                                 </div>
                                 <div>
-                                  <span className="text-[#52596E]">
+                                  <span className="text-[#8E96AB]">
                                     Thiết bị:{" "}
                                   </span>
-                                  <span className="font-mono text-[12px] font-medium text-[#0B0F1C]">
+                                  <span className="font-mono text-[12px] font-medium text-white">
                                     {alert.deviceLabel}
                                   </span>
                                 </div>
                               </div>
                             </div>
 
-                            <div className="rounded-[9px] border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-[13px]">
-                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-[#52596E]">
+                            <div className="rounded-xl border border-[#262A36] bg-[#14161A] p-3.5 text-[13px]">
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#8E96AB]">
                                 <span>Phiên gốc khớp tín hiệu</span>
                                 <span
                                   className={
                                     sameDevice
-                                      ? "shrink-0 whitespace-nowrap rounded bg-[#FEE2E2] px-1.5 py-0.5 text-[10px] font-semibold text-[#B91C1C]"
-                                      : "shrink-0 whitespace-nowrap rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-semibold text-[#047857]"
+                                      ? "shrink-0 whitespace-nowrap rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200"
+                                      : "shrink-0 whitespace-nowrap rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
                                   }
                                 >
                                   {sameDevice
@@ -1857,23 +2210,23 @@ export default function OrganizerPage() {
                                     : "Khác thiết bị"}
                                 </span>
                               </div>
-                              <div className="mt-2 space-y-1 text-[#334155]">
+                              <div className="mt-2 space-y-1 text-[#C6CCE0]">
                                 <div>
-                                  <span className="text-[#52596E]">
+                                  <span className="text-[#8E96AB]">
                                     Thí sinh gốc:{" "}
                                   </span>
-                                  <strong className="font-medium text-[#0B0F1C]">
+                                  <strong className="font-medium text-white">
                                     {alert.matchedOriginalName}
                                   </strong>{" "}
-                                  <span className="text-[#52596E]">
+                                  <span className="text-[#8E96AB]">
                                     ({alert.matchedOriginalTeam})
                                   </span>
                                 </div>
                                 <div>
-                                  <span className="text-[#52596E]">
+                                  <span className="text-[#8E96AB]">
                                     Thiết bị gốc:{" "}
                                   </span>
-                                  <span className="font-mono text-[12px] font-medium text-[#0B0F1C]">
+                                  <span className="font-mono text-[12px] font-medium text-white">
                                     {alert.matchedDeviceLabel}
                                   </span>
                                 </div>
@@ -1881,7 +2234,7 @@ export default function OrganizerPage() {
                             </div>
                           </div>
 
-                          <p className="text-[14px] leading-relaxed text-[#52596E]">
+                          <p className="text-[14px] leading-relaxed text-[#A8B0C4]">
                             {alert.reasonVi}
                           </p>
                         </div>
@@ -1891,7 +2244,7 @@ export default function OrganizerPage() {
                           {isSharedWifi ? (
                             alert.status === "BLOCKED_CONFIRMED" ? (
                               <>
-                                <span className="inline-flex items-center justify-center gap-1.5 rounded-[7px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 font-semibold text-[#B91C1C]">
+                                <span className="inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-rose-500/40 bg-rose-500/15 px-4 py-2 font-semibold text-rose-200">
                                   <svg
                                     viewBox="0 0 16 16"
                                     fill="none"
@@ -1909,8 +2262,8 @@ export default function OrganizerPage() {
                                 </span>
 
                                 {reopenAlertId === alert.id ? (
-                                  <div className="space-y-2 rounded-[8px] border border-[#FDE68A] bg-[#FFFBEB] p-2.5 text-[12px]">
-                                    <div className="font-medium text-[#92400E]">
+                                  <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[12px]">
+                                    <div className="font-medium text-amber-200">
                                       Mở lại và khôi phục phiên Wi-Fi chung?
                                     </div>
                                     <div className="flex flex-wrap gap-1.5">
@@ -1924,14 +2277,14 @@ export default function OrganizerPage() {
                                             true
                                           )
                                         }
-                                        className="btn-cobalt px-3 py-1.5 text-[12px]"
+                                        className="dark-btn-primary px-3 py-1.5 text-[12px]"
                                       >
                                         Xác nhận duyệt Wi-Fi chung
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setReopenAlertId(null)}
-                                        className="btn-light-outline px-3 py-1.5 text-[12px]"
+                                        className="dark-btn-outline px-3 py-1.5 text-[12px]"
                                       >
                                         Hủy
                                       </button>
@@ -1942,7 +2295,7 @@ export default function OrganizerPage() {
                                     type="button"
                                     aria-label={`Mở lại duyệt Wi-Fi chung cho ${alert.suspectName} (${alert.id})`}
                                     onClick={() => setReopenAlertId(alert.id)}
-                                    className="btn-light-outline py-2 text-[13px] text-[#52596E]"
+                                    className="dark-btn-outline py-2 text-[13px] text-[#C6CCE0]"
                                   >
                                     Mở lại duyệt
                                   </button>
@@ -1959,7 +2312,7 @@ export default function OrganizerPage() {
                                       "BLOCKED_CONFIRMED"
                                     )
                                   }
-                                  className="inline-flex items-center justify-center gap-1.5 rounded-[7px] border border-[#C9CFDE] bg-white px-4 py-2 font-medium text-[#52596E] transition-colors hover:border-[#DC2626] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-[#323746] bg-[#14161A] px-4 py-2 font-medium text-[#D1D6E4] transition-colors hover:border-rose-500/60 hover:bg-rose-500/15 hover:text-rose-200"
                                 >
                                   <svg
                                     viewBox="0 0 16 16"
@@ -1974,7 +2327,7 @@ export default function OrganizerPage() {
                                     <circle cx="8" cy="8" r="6" />
                                     <line x1="3.8" y1="3.8" x2="12.2" y2="12.2" />
                                   </svg>
-                                  <span>Chặn clone</span>
+                                  <span>Chặn tài khoản trùng</span>
                                 </button>
 
                                 <button
@@ -1991,8 +2344,8 @@ export default function OrganizerPage() {
                                   }
                                   className={
                                     alert.status === "APPROVED_SHARED_WIFI"
-                                      ? "inline-flex cursor-default items-center justify-center gap-1.5 rounded-[7px] border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-2 font-semibold text-[#047857]"
-                                      : "btn-cobalt py-2"
+                                      ? "inline-flex cursor-default items-center justify-center gap-1.5 rounded-[10px] border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 font-semibold text-emerald-200"
+                                      : "dark-btn-primary py-2"
                                   }
                                 >
                                   <svg
@@ -2016,7 +2369,7 @@ export default function OrganizerPage() {
                               </>
                             )
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 font-semibold text-[#B91C1C]">
+                            <span className="inline-flex items-center gap-1.5 rounded-[10px] border border-rose-500/40 bg-rose-500/15 px-4 py-2 font-semibold text-rose-200">
                               <svg
                                 viewBox="0 0 16 16"
                                 fill="none"
@@ -2033,6 +2386,120 @@ export default function OrganizerPage() {
                               </svg>
                               <span>Đã chặn tự động</span>
                             </span>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: USER COMPETITION SUGGESTIONS */}
+        {tab === "suggestions" && (
+          <div
+            id="org-panel-suggestions"
+            role="tabpanel"
+            aria-labelledby="org-tab-suggestions"
+            className="mt-7 space-y-5"
+          >
+            <div className="dark-card flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-[18px] font-semibold text-white">
+                  Đề xuất cuộc thi từ cộng đồng ({suggestions.length})
+                </h2>
+                <p className="mt-1 text-[14px] text-[#A8B0C4]">
+                  Các đường dẫn và tên cuộc thi do học sinh, sinh viên gửi từ
+                  trang Cuộc thi để đội ngũ nội dung kiểm duyệt và đăng tải
+                  trong 24 giờ.
+                </p>
+              </div>
+            </div>
+
+            {suggestions.length === 0 ? (
+              <div className="dark-card flex flex-col items-center p-12 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#252935] text-[#93B4FF]">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="h-6 w-6"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 3a6.5 6.5 0 0 0-3.8 11.7V17a1 1 0 0 0 1 1h5.6a1 1 0 0 0 1-1v-2.3A6.5 6.5 0 0 0 12 3z" />
+                    <line x1="9.5" y1="21" x2="14.5" y2="21" />
+                  </svg>
+                </div>
+                <p className="mt-4 text-[16px] font-semibold text-white">
+                  Chưa có đề xuất cuộc thi nào
+                </p>
+                <p className="mt-1 max-w-md text-[14px] text-[#9BA3B8]">
+                  Khi người dùng gửi tên hoặc đường dẫn cuộc thi mới ở mục
+                  &ldquo;Không thấy cuộc thi bạn quan tâm?&rdquo;, danh sách sẽ
+                  hiển thị ngay tại đây.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {suggestions.map((sug) => {
+                  const linkable = isHttpUrl(sug.input);
+                  return (
+                    <article
+                      key={sug.id}
+                      className="dark-card flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                          <span className="rounded bg-[#3350C8]/25 px-2 py-0.5 font-mono font-semibold text-[#C6D2FF]">
+                            {sug.id}
+                          </span>
+                          <span
+                            className={
+                              sug.status === "reviewed"
+                                ? "rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-200"
+                                : "rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-200"
+                            }
+                          >
+                            {sug.status === "reviewed"
+                              ? "Đã xem xét"
+                              : "Chờ kiểm duyệt"}
+                          </span>
+                          <span className="font-mono text-[#8E96AB]">
+                            · {formatIsoTime(sug.submittedAt)}
+                          </span>
+                        </div>
+
+                        <div className="break-words text-[15px] font-medium text-white">
+                          {linkable ? (
+                            <a
+                              href={sug.input.trim()}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-[#93B4FF] underline underline-offset-2 hover:text-white"
+                            >
+                              <span className="break-all">{sug.input}</span>
+                              <svg
+                                viewBox="0 0 16 16"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth={1.8}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              >
+                                <path d="M6.5 3.5H3.5v9h9v-3" />
+                                <polyline points="9 2.5 13.5 2.5 13.5 7" />
+                                <line x1="7" y1="9" x2="13.5" y2="2.5" />
+                              </svg>
+                            </a>
+                          ) : (
+                            <span>{sug.input}</span>
                           )}
                         </div>
                       </div>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { normalizeCanonicalEmail } from "@/lib/anti-clone";
 import { getParticipantSession, isOrganizerRequest } from "@/lib/server-auth";
 import { withDbWrite } from "@/lib/server-db";
+import { verifyParticipantSessionIdentity } from "@/lib/participant-identity";
 
 export async function POST(req: NextRequest) {
   const isOrg = isOrganizerRequest(req);
@@ -10,10 +11,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Vui lòng đăng nhập phiên trưởng nhóm (hoặc BTC) trước khi gỡ thành viên khỏi đội.",
+          "Vui lòng đăng nhập phiên đội (trưởng nhóm hoặc Ban tổ chức) trước khi gỡ thành viên khỏi đội.",
       },
       { status: 401 }
     );
+  }
+  if (!isOrg && participant) {
+    const identityCheck = await verifyParticipantSessionIdentity(
+      participant.userId
+    );
+    if (!identityCheck.valid) {
+      return NextResponse.json(
+        { error: identityCheck.error },
+        { status: identityCheck.status }
+      );
+    }
   }
 
   let body: { teamId?: string; memberId?: string };
@@ -34,7 +46,7 @@ export async function POST(req: NextRequest) {
   if (!isOrg && participant && participant.teamId !== teamId) {
     return NextResponse.json(
       {
-        error: `Phiên hiện tại thuộc đội ${participant.teamName}. Vui lòng đăng nhập đúng trưởng nhóm của đội này để gỡ thành viên.`,
+        error: `Phiên hiện tại thuộc đội ${participant.teamName}. Vui lòng đăng nhập phiên đội của đội này để gỡ thành viên.`,
       },
       { status: 403 }
     );
@@ -57,7 +69,7 @@ export async function POST(req: NextRequest) {
         return {
           status: 403,
           error:
-            "Phiên đăng ký của đội đã bị BTC thu hồi — không thể gỡ thành viên.",
+            "Phiên đăng ký của đội đã bị Ban tổ chức thu hồi — không thể gỡ thành viên.",
         };
       }
     }
@@ -70,6 +82,30 @@ export async function POST(req: NextRequest) {
       return { status: 403, error: "Không thể gỡ Trưởng nhóm khỏi đội." };
     }
     team.members = team.members.filter((m) => m.id !== memberId);
+    const candidateAuthUserId = db.candidateAuthUserIds[memberId];
+    for (const record of db.ipRecords) {
+      if (
+        record.activeTeamByCompetition[team.competitionId]?.teamId ===
+          team.id &&
+        (`M-${record.id}` === memberId ||
+          (candidateAuthUserId &&
+            record.authUserId === candidateAuthUserId))
+      ) {
+        record.revoked = true;
+      }
+    }
+    for (const request of db.joinRequests) {
+      if (
+        request.teamId === team.id &&
+        request.competitionId === team.competitionId &&
+        request.status === "accepted" &&
+        (`M-${request.id}` === memberId ||
+          (candidateAuthUserId &&
+            request.applicantAuthUserId === candidateAuthUserId))
+      ) {
+        request.status = "revoked";
+      }
+    }
     return { status: 200, teams: db.teams, candidates: db.candidates };
   });
 

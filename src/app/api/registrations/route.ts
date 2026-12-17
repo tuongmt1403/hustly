@@ -1,22 +1,38 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   evaluateIpRegistration,
+  normalizeCanonicalEmail,
   normalizeUniversityId,
   resolveCanonicalTeamId,
+  type IpCheckResult,
 } from "@/lib/anti-clone";
-import { INITIAL_COMPETITIONS } from "@/lib/mock-data";
 import {
   attachDeviceCookie,
   attachParticipantCookie,
-  checkRateLimit,
   describeUserAgent,
   extractServerIp,
   isDemoToolsAllowed,
   ParticipantSession,
   resolveServerDeviceCookie,
+  toPublicParticipantSession,
 } from "@/lib/server-auth";
+import { checkRequestRateLimit } from "@/lib/shared-rate-limit";
 import { withDbWrite } from "@/lib/server-db";
-import { Team } from "@/lib/types";
+import { resolveParticipantIdentity } from "@/lib/participant-identity";
+import {
+  defaultTribeForPillar,
+  makeInitials,
+  ROLE_PILLAR_META,
+} from "@/lib/smart-matching";
+import { RolePillar, Team, TeamMember } from "@/lib/types";
+import { getPublishedCompetitionById } from "@/lib/published-competitions";
+
+const VALID_ROLE_PILLARS: RolePillar[] = [
+  "tech",
+  "design",
+  "business",
+  "product",
+];
 
 interface DemoOverride {
   ipAddress: string;
@@ -54,7 +70,13 @@ const ALLOWED_DEMO_SCENARIOS: Record<string, DemoOverride> = {
 
 export async function POST(req: NextRequest) {
   const realIp = extractServerIp(req);
-  const rate = checkRateLimit(`reg:${realIp}`, 25, 60_000);
+  const rate = await checkRequestRateLimit("registration", realIp, 25, 60_000);
+  if (!rate.available) {
+    return NextResponse.json(
+      { error: "Đăng ký hiện chưa sẵn sàng. Vui lòng thử lại sau." },
+      { status: 503 }
+    );
+  }
   if (!rate.allowed) {
     return NextResponse.json(
       {
@@ -70,6 +92,8 @@ export async function POST(req: NextRequest) {
     email?: string;
     teamName?: string;
     university?: string;
+    rolePillar?: RolePillar;
+    roleTitle?: string;
     demoScenarioId?: string;
   };
   try {
@@ -78,7 +102,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Dữ liệu không hợp lệ." }, { status: 400 });
   }
 
-  const comp = INITIAL_COMPETITIONS.find((c) => c.id === body.competitionId);
+  const comp = body.competitionId
+    ? await getPublishedCompetitionById(body.competitionId)
+    : null;
   if (!comp || comp.hostMode !== "hosted") {
     return NextResponse.json(
       { error: "Chỉ hỗ trợ đăng ký trực tiếp cho sự kiện hustly buddy." },
@@ -91,11 +117,24 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  if (comp.status === "ended") {
+    return NextResponse.json(
+      { error: "Cuộc thi này đã kết thúc — cổng đăng ký và nộp bài đã đóng." },
+      { status: 400 }
+    );
+  }
 
   const fullName = (body.fullName ?? "").trim();
   const email = (body.email ?? "").trim();
   const teamName = (body.teamName ?? "").trim();
-  const university = (body.university ?? "Đăng ký mới").trim();
+  const university =
+    (body.university ?? "").trim() || "Trường đại học / đơn vị khác";
+  const rolePillar: RolePillar =
+    body.rolePillar && VALID_ROLE_PILLARS.includes(body.rolePillar)
+      ? body.rolePillar
+      : "tech";
+  const roleTitle =
+    (body.roleTitle ?? "").trim() || ROLE_PILLAR_META[rolePillar].labelVi;
 
   if (!fullName || !email || !teamName) {
     return NextResponse.json(
@@ -103,6 +142,15 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+
+  const identityResult = await resolveParticipantIdentity(email);
+  if (identityResult.required && !identityResult.identity) {
+    return NextResponse.json(
+      { error: identityResult.error },
+      { status: identityResult.status }
+    );
+  }
+  const authUserId = identityResult.identity?.userId;
 
   const deviceInfo = resolveServerDeviceCookie(req);
   const rawDemoId =
@@ -139,10 +187,28 @@ export async function POST(req: NextRequest) {
     const alertId = `IP-${db.nextAlertSeq}`;
     const timestampIso = new Date().toISOString();
 
-    const evalResult = evaluateIpRegistration(
+    const acceptedJoin = authUserId
+      ? db.joinRequests.find(
+          (request) =>
+            request.applicantAuthUserId === authUserId &&
+            request.competitionId === comp.id &&
+            request.status === "accepted"
+        )
+      : undefined;
+    const evalResult: IpCheckResult = acceptedJoin
+      ? {
+          decision: "BLOCKED" as const,
+          signalCode: "AUTH_ACCOUNT_DUPLICATE" as const,
+          canonicalEmail: normalizeCanonicalEmail(email),
+          headlineVi: "Tài khoản đã thuộc đội khác",
+          detailVi: `Tài khoản Hustly này đã được nhận vào đội ${acceptedJoin.teamName} trong ${comp.title}. Mỗi tài khoản chỉ được tham gia một đội trong cuộc thi.`,
+          generatedAlert: undefined,
+        }
+      : evaluateIpRegistration(
       {
         fullName,
         email,
+        authUserId,
         ipAddress: effectiveIp,
         networkLabel: effectiveNetwork,
         deviceId: effectiveDeviceId,
@@ -165,8 +231,10 @@ export async function POST(req: NextRequest) {
       evalResult.decision === "SHARED_WIFI_REVIEW"
     ) {
       sessionRecordId = `SES-${String(db.nextSessionSeq++).padStart(2, "0")}`;
+      const universityId = normalizeUniversityId(university);
       db.ipRecords.unshift({
         id: sessionRecordId,
+        authUserId,
         fullName,
         rawEmail: email,
         canonicalEmail: evalResult.canonicalEmail,
@@ -174,7 +242,7 @@ export async function POST(req: NextRequest) {
         networkLabel: effectiveNetwork,
         deviceId: effectiveDeviceId,
         deviceLabel: effectiveDeviceLabel,
-        universityId: normalizeUniversityId(university),
+        universityId,
         university,
         activeTeamByCompetition: {
           [comp.id]: { teamId: targetTeamId, teamName },
@@ -182,7 +250,44 @@ export async function POST(req: NextRequest) {
         registeredAt: timestampIso,
         revoked: false,
       });
+
+      // Sync newly registered team/member into db.teams so /matching reflects registrations immediately
+      const existingTeam = db.teams.find((t) => t.id === targetTeamId);
+      const memberRecord: TeamMember = {
+        id: `M-${sessionRecordId}`,
+        name: fullName,
+        initials: makeInitials(fullName),
+        universityId,
+        university,
+        rolePillar,
+        roleTitle,
+        skills: [ROLE_PILLAR_META[rolePillar].short],
+        tribe: defaultTribeForPillar(rolePillar),
+        isLeader: !existingTeam,
+      };
+      if (!existingTeam) {
+        db.teams.unshift({
+          id: targetTeamId,
+          name: teamName,
+          competitionId: comp.id,
+          competitionType: comp.type,
+          maxSize: 5,
+          members: [memberRecord],
+        });
+      } else if (existingTeam.members.length < existingTeam.maxSize) {
+        const normalizedName = fullName.toLowerCase();
+        const alreadyInTeam = existingTeam.members.some(
+          (m) =>
+            m.id === memberRecord.id ||
+            m.name.trim().toLowerCase() === normalizedName
+        );
+        if (!alreadyInTeam) {
+          existingTeam.members.push(memberRecord);
+        }
+      }
+
       participant = {
+        userId: authUserId,
         email,
         fullName,
         teamId: targetTeamId,
@@ -242,6 +347,7 @@ export async function POST(req: NextRequest) {
       alertId: finalAlertId,
       attemptsCount,
       teamId: targetTeamId,
+      teamName,
       effectiveIp,
       effectiveNetwork,
       effectiveDeviceLabel,
@@ -255,7 +361,15 @@ export async function POST(req: NextRequest) {
       : outcome.decision === "BLOCKED"
         ? 409
         : 200;
-  const res = NextResponse.json(outcome, { status });
+  const res = NextResponse.json(
+    {
+      ...outcome,
+      participant: outcome.participant
+        ? toPublicParticipantSession(outcome.participant)
+        : undefined,
+    },
+    { status }
+  );
   if (deviceInfo.cookieToSet) {
     attachDeviceCookie(res, deviceInfo.cookieToSet);
   }

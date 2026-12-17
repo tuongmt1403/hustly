@@ -2,6 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer components {
+  .admin-input {
+    @apply w-full rounded-lg border border-[#D5D9E5] bg-white px-3 py-2.5 text-sm text-[#0B0F1C] outline-none focus:border-[#3350C8];
+  }
+}
+
 :root {
   color-scheme: light;
   --bg: #ffffff;
@@ -517,12 +523,444 @@
     color: #646c84;
     cursor: not-allowed;
   }
+
+  /* Unified Dark Slate workspace primitives for /competitions, /matching, /organizer */
+  .dark-card {
+    background: #1b1e26;
+    border: 1px solid #2a2e3a;
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+
+  .dark-card-hover {
+    background: #1b1e26;
+    border: 1px solid #2a2e3a;
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    transition:
+      border-color 0.16s ease,
+      box-shadow 0.2s ease,
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dark-card-hover:hover {
+    border-color: #47516b;
+    box-shadow: 0 14px 32px -18px rgba(0, 0, 0, 0.72);
+  }
+
+  .dark-input {
+    width: 100%;
+    border-radius: 10px;
+    border: 1px solid #2d3240;
+    background: #12141a;
+    padding: 9px 12px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: #ffffff;
+    transition:
+      border-color 0.15s ease,
+      box-shadow 0.15s ease,
+      background-color 0.15s ease;
+  }
+
+  .dark-input::placeholder {
+    color: #8b93a7;
+  }
+
+  .dark-input:hover:not(:disabled) {
+    border-color: #454d63;
+  }
+
+  .dark-input:focus {
+    border-color: #6c86ff;
+    box-shadow: 0 0 0 3px rgba(108, 134, 255, 0.22);
+    outline: none;
+  }
+
+  .dark-input:disabled {
+    background: #171a22;
+    color: #6f778d;
+    cursor: not-allowed;
+  }
+
+  .dark-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: #ffffff;
+    color: #0b0f1c;
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    font-weight: 600;
+    font-size: 14px;
+    line-height: 1.25;
+    padding: 10px 18px;
+    border-radius: 10px;
+    transition:
+      transform 0.15s ease,
+      background-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .dark-btn-primary:hover:not(:disabled) {
+    background: #eef1ff;
+    transform: translateY(-1px);
+  }
+
+  .dark-btn-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .dark-btn-outline {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: #14161a;
+    color: #e2e8f0;
+    border: 1px solid #323746;
+    font-weight: 500;
+    font-size: 14px;
+    line-height: 1.25;
+    padding: 10px 18px;
+    border-radius: 10px;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease,
+      color 0.15s ease;
+  }
+
+  .dark-btn-outline:hover:not(:disabled) {
+    border-color: #55607d;
+    background: #1e222d;
+    color: #ffffff;
+  }
+
+  .dark-btn-outline:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+/* Prevent native double-chevron artifacts on custom-styled selects (unlayered so Tailwind JIT never prunes) */
+select.appearance-none,
+select.dark-input {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: none;
+}
+
+select.appearance-none::-ms-expand,
+select.dark-input::-ms-expand {
+  display: none;
+}
+
+/* Clean native disclosure summary without duplicate default marker */
+summary.faq-summary {
+  list-style: none;
+}
+
+summary.faq-summary::-webkit-details-marker {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;
     transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.home-landing {
+  color: #f4f6ff;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(35, 57, 134, 0.18), transparent 42%),
+    #070a19;
+}
+
+.home-hero {
+  overflow: hidden;
+  border-color: rgba(182, 199, 255, 0.14);
+  background-color: #050817;
+  background-image:
+    linear-gradient(90deg, rgba(5, 8, 23, 0.94) 0%, rgba(5, 8, 23, 0.82) 48%, rgba(5, 8, 23, 0.48) 100%),
+    url("/images/sky.svg");
+  background-position: center, center 56%;
+  background-size: cover;
+}
+
+.home-hero > div[aria-hidden="true"] > div:first-child {
+  background-color: rgba(41, 79, 190, 0.22);
+}
+
+.home-hero > div[aria-hidden="true"] > div:nth-child(2) {
+  background-color: rgba(136, 78, 223, 0.15);
+}
+
+.home-hero > div[aria-hidden="true"] > div:nth-child(3) {
+  background-image: linear-gradient(rgba(185, 203, 255, 0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(185, 203, 255, 0.035) 1px, transparent 1px);
+}
+
+.home-hero > div > div:first-child > div:first-child {
+  border-color: rgba(185, 203, 255, 0.2);
+  background: rgba(14, 21, 49, 0.78);
+  color: #cbd6ff;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.2);
+}
+
+.home-hero h1 {
+  color: #f6f7ff;
+}
+
+.home-hero h1 span {
+  color: #91a8ff;
+}
+
+.home-hero h1 svg path {
+  stroke: #9c8bff;
+}
+
+.home-hero > div > div:first-child > p {
+  color: #c2c9e2;
+}
+
+.home-hero > div > div:first-child > div:last-child {
+  color: #b7c1e0;
+}
+
+.home-hero > div > div:first-child > div:last-child > span:nth-child(2) {
+  background-color: rgba(190, 204, 255, 0.25);
+}
+
+.home-hero > div > div:first-child > div:nth-last-child(2) a:last-child {
+  border-color: rgba(191, 204, 255, 0.28);
+  background: rgba(14, 21, 49, 0.68);
+  color: #edf0ff;
+}
+
+.home-hero > div > div:first-child > div:nth-last-child(2) a:last-child:hover {
+  border-color: rgba(191, 204, 255, 0.55);
+  background: rgba(26, 37, 79, 0.9);
+}
+
+.home-hero-art {
+  padding-top: 210px;
+}
+
+.home-spaceship {
+  filter: drop-shadow(0 10px 40px rgba(78, 105, 242, 0.14));
+}
+
+.home-product-preview {
+  border-color: rgba(207, 220, 255, 0.38);
+  box-shadow: 0 35px 100px -38px rgba(0, 0, 0, 0.9);
+}
+
+.home-problem,
+.home-organizer,
+.home-team {
+  background:
+    radial-gradient(ellipse at 84% 5%, rgba(57, 77, 165, 0.12), transparent 38%),
+    #080c1d;
+}
+
+.home-problem h2,
+.home-flow h2,
+.home-organizer h2,
+.home-team h2 {
+  color: #f3f5ff;
+}
+
+.home-problem > div > div:first-child > p,
+.home-flow > div > div:first-child > div > p,
+.home-flow > div > div:first-child > p,
+.home-organizer > div > div:first-child > p,
+.home-team > div > div:first-child > div > p {
+  color: #aab4d2;
+}
+
+.home-problem article {
+  border-color: rgba(176, 193, 255, 0.13);
+  background: linear-gradient(145deg, rgba(22, 30, 65, 0.92), rgba(11, 16, 38, 0.92));
+  box-shadow: 0 18px 45px -35px rgba(0, 0, 0, 0.9);
+}
+
+.home-problem article h3,
+.home-flow article h3 {
+  color: #eef1ff;
+}
+
+.home-problem article p,
+.home-flow article p {
+  color: #aab4d2;
+}
+
+.home-flow {
+  border-color: rgba(176, 193, 255, 0.12);
+  background:
+    radial-gradient(ellipse at 12% 90%, rgba(81, 52, 157, 0.11), transparent 38%),
+    #0b1024;
+}
+
+.home-flow article {
+  border-color: rgba(176, 193, 255, 0.14);
+  background: rgba(17, 24, 53, 0.76);
+}
+
+.home-flow article > div:first-child > span:last-child {
+  color: #8491bb;
+}
+
+.home-flow article a,
+.home-organizer a[href="/contact/sponsor"] {
+  color: #a6b8ff;
+}
+
+.home-flow article a:hover,
+.home-organizer a[href="/contact/sponsor"]:hover {
+  color: #d7ddff;
+}
+
+.home-organizer > div > div:first-child a[href="/organizer"] {
+  background: #6b7ef2;
+}
+
+.home-organizer > div > div:first-child a[href="/organizer"]:hover {
+  background: #8292ff;
+}
+
+.home-team {
+  border-color: rgba(176, 193, 255, 0.12);
+}
+
+.home-team article {
+  border-color: rgba(176, 193, 255, 0.15);
+  background: linear-gradient(145deg, rgba(20, 28, 62, 0.94), rgba(10, 15, 36, 0.96));
+}
+
+.home-team article:hover {
+  border-color: rgba(151, 170, 255, 0.4);
+}
+
+.home-team article h3 {
+  color: #f2f4ff;
+}
+
+.home-team article p {
+  color: #aeb8d6;
+}
+
+.home-team article > div:last-child {
+  border-color: rgba(176, 193, 255, 0.12);
+}
+
+.home-team article > div:last-child span {
+  background: rgba(141, 160, 232, 0.12);
+  color: #c1ccf4;
+}
+
+.home-team article > div:first-of-type > div > div > span {
+  border-color: rgba(165, 181, 255, 0.25);
+  background: rgba(132, 151, 236, 0.12);
+  color: #c1ccff;
+}
+
+.home-team article > div:first-of-type > span {
+  border-color: rgba(176, 193, 255, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+  color: #aeb8d6;
+}
+
+.home-team article > div[aria-hidden="true"] {
+  background: rgba(112, 134, 239, 0.16);
+}
+
+.home-team > div > div:first-child a {
+  color: #a6b8ff;
+}
+
+.home-cta > div > div {
+  border: 1px solid rgba(165, 181, 255, 0.2);
+  background:
+    radial-gradient(ellipse at 86% 20%, rgba(131, 98, 255, 0.28), transparent 40%),
+    linear-gradient(120deg, #121b42, #172153 62%, #20205b);
+  box-shadow: 0 26px 70px -50px rgba(76, 101, 236, 0.8);
+}
+
+@media (max-width: 640px) {
+  .home-hero {
+    background-position: center, 62% center;
+  }
+
+  .home-hero-art {
+    padding-top: 155px;
+  }
+}
+
+.activity-carousel {
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+}
+
+.activity-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.activity-card-image {
+  aspect-ratio: 1.24;
+  background: #101831;
+}
+
+.activity-artwork {
+  background:
+    radial-gradient(ellipse at 18% 82%, rgba(43, 192, 220, 0.19), transparent 35%),
+    radial-gradient(ellipse at 76% 18%, rgba(130, 102, 255, 0.36), transparent 40%),
+    linear-gradient(145deg, #10142f, #080c1e 72%);
+}
+
+.activity-artwork-orbit {
+  border-color: rgba(165, 181, 255, 0.45);
+  transform: rotate(-24deg) scaleY(0.48);
+}
+
+.activity-artwork-planet {
+  background: radial-gradient(circle at 34% 30%, #b8a8ff, #6655b7 58%, #292653);
+  box-shadow: 0 0 55px rgba(129, 106, 255, 0.38);
+}
+
+.activity-carousel-button {
+  display: inline-flex;
+  height: 40px;
+  width: 40px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(176, 193, 255, 0.2);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #e7ebff;
+  transition:
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    transform 0.18s ease;
+}
+
+.activity-carousel-button:hover {
+  transform: translateY(-1px);
+  border-color: rgba(176, 193, 255, 0.5);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.activity-carousel-button:focus-visible {
+  outline: 2px solid #aab9ff;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-carousel {
     scroll-behavior: auto !important;
   }
 }

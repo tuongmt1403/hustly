@@ -1,8 +1,17 @@
 import { NextResponse } from "next/server";
-import { clearOrganizerCookie } from "@/lib/server-auth";
+import { FIREBASE_SESSION_COOKIE } from "@/lib/firebase/session";
+import { clearOrganizerCookie, clearParticipantCookie } from "@/lib/server-auth";
 
 export async function POST() {
-  const res = NextResponse.json({ ok: true });
-  clearOrganizerCookie(res);
-  return res;
+  const response = NextResponse.json({ ok: true });
+  response.cookies.set(FIREBASE_SESSION_COOKIE, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+  clearOrganizerCookie(response);
+  clearParticipantCookie(response);
+  return response;
 }

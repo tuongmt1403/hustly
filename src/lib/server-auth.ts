@@ -6,10 +6,10 @@ export const ORGANIZER_COOKIE = "hustly_org_session";
 export const DEVICE_COOKIE = "hustly_device_id";
 
 const SESSION_SECRET =
-  process.env.SESSION_SECRET ?? "hustly-local-dev-secret-change-in-prod-2026";
-
-export const ORGANIZER_PASSCODE =
-  process.env.ORGANIZER_PASSCODE ?? "hustly-btc-2026";
+  process.env.SESSION_SECRET ??
+  (process.env.NODE_ENV === "development"
+    ? "hustly-local-dev-secret-change-in-prod-2026"
+    : "");
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
@@ -38,6 +38,9 @@ export function checkRateLimit(
 }
 
 function signPayload(payload: string): string {
+  if (!SESSION_SECRET) {
+    throw new Error("SESSION_SECRET must be configured outside development.");
+  }
   return crypto
     .createHmac("sha256", SESSION_SECRET)
     .update(payload)
@@ -84,20 +87,11 @@ export function isOrganizerRequest(req: NextRequest): boolean {
   return verifyOrganizerToken(cookie);
 }
 
-export function verifyOrganizerPasscode(candidate: string): boolean {
-  const a = crypto.createHash("sha256").update(candidate.trim()).digest("hex");
-  const b = crypto
-    .createHash("sha256")
-    .update(ORGANIZER_PASSCODE.trim())
-    .digest("hex");
-  return safeEqual(a, b);
-}
-
 export function attachOrganizerCookie(res: NextResponse, token: string): void {
   res.cookies.set(ORGANIZER_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production" && process.env.HTTPS === "true",
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: Math.floor(SESSION_TTL_MS / 1000),
   });
@@ -120,11 +114,26 @@ export const PARTICIPANT_COOKIE = "hustly_participant_session";
 const PARTICIPANT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export interface ParticipantSession {
+  userId?: string;
   email: string;
   fullName: string;
   teamId: string;
   teamName: string;
   competitionId: string;
+}
+
+export type PublicParticipantSession = Omit<ParticipantSession, "userId">;
+
+export function toPublicParticipantSession(
+  session: ParticipantSession
+): PublicParticipantSession {
+  return {
+    email: session.email,
+    fullName: session.fullName,
+    teamId: session.teamId,
+    teamName: session.teamName,
+    competitionId: session.competitionId,
+  };
 }
 
 interface ParticipantTokenPayload extends ParticipantSession {
@@ -133,6 +142,7 @@ interface ParticipantTokenPayload extends ParticipantSession {
 
 export function createParticipantToken(session: ParticipantSession): string {
   const payload: ParticipantTokenPayload = {
+    userId: session.userId,
     email: session.email,
     fullName: session.fullName,
     teamId: session.teamId,
@@ -162,6 +172,7 @@ export function verifyParticipantToken(
       Buffer.from(body, "base64url").toString("utf8")
     ) as Partial<ParticipantTokenPayload>;
     if (
+      (parsed.userId !== undefined && typeof parsed.userId !== "string") ||
       typeof parsed.email !== "string" ||
       typeof parsed.fullName !== "string" ||
       typeof parsed.teamId !== "string" ||
@@ -174,6 +185,7 @@ export function verifyParticipantToken(
       return null;
     }
     return {
+      userId: parsed.userId,
       email: parsed.email,
       fullName: parsed.fullName,
       teamId: parsed.teamId,
@@ -198,7 +210,7 @@ export function attachParticipantCookie(
   res.cookies.set(PARTICIPANT_COOKIE, createParticipantToken(session), {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production" && process.env.HTTPS === "true",
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: Math.floor(PARTICIPANT_TTL_MS / 1000),
   });

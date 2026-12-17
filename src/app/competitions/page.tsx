@@ -1,120 +1,84 @@
 "use client";
 
-import {
-  FormEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { CompetitionPoster } from "@/components/CompetitionPoster";
 import {
+  DEMO_CATALOG_ENABLED,
+  DEMO_COMPETITIONS,
   HACK_TRACKS,
   INITIAL_COMPETITIONS,
-  TRACK_MAP,
-  UNIVERSITIES_LIST,
 } from "@/lib/mock-data";
-import { useOrganizerSummary } from "@/lib/store";
 import {
-  CloneDecision,
   Competition,
   CompetitionHostMode,
-  PublicJudgeSummary,
+  CompetitionStatus,
+  CompetitionSuggestion,
+  CompetitionType,
   TrackId,
-  TrackSubmission,
 } from "@/lib/types";
 
-type ScenarioTone = "rose" | "amber" | "emerald";
+type FacetGroupKey = "host" | "status" | "type" | "track";
 
-interface IpTestProfile {
-  id: string;
-  label: string;
-  badgeVi: string;
-  shortMeta: string;
-  tone: ScenarioTone;
-  fullName: string;
-  email: string;
-  teamName: string;
-  ipPreview: string;
+interface CompetitionPopularityMeta {
+  viewsLabel: string;
+  teamingCount: number;
 }
 
-const IP_TEST_PROFILES: readonly IpTestProfile[] = [
-  {
-    id: "same-ip-device",
-    label: "Trùng IP + Thiết bị",
-    badgeVi: "Chặn cứng",
-    shortMeta: "Cùng IP nhà riêng & cookie thiết bị",
-    tone: "rose",
-    fullName: "Minh An Alt",
-    email: "an.clone2@outlook.com",
-    teamName: "HyperPrompt",
-    ipPreview: "113.190.42.18 · VNPT Hà Nội · Windows 11 / Chrome",
+const COMPETITION_POPULARITY_META: Record<string, CompetitionPopularityMeta> = {
+  "hack-at-hustly-2026": {
+    viewsLabel: "5.4K lượt xem",
+    teamingCount: 6,
   },
-  {
-    id: "shared-wifi",
-    label: "Chung Wi-Fi KTX (Khác máy)",
-    badgeVi: "Chờ BTC duyệt",
-    shortMeta: "Cùng IP KTX · Thiết bị khác nhau",
-    tone: "amber",
-    fullName: "Phạm Đức Anh",
-    email: "ducanh.ktx@gmail.com",
-    teamName: "CampusFlow",
-    ipPreview: "14.232.164.91 · Wi-Fi KTX Bách khoa · Windows 11 / Edge",
+  "hustly-ai-sprint-02": {
+    viewsLabel: "3.1K lượt xem",
+    teamingCount: 4,
   },
-  {
-    id: "gmail-alias",
-    label: "Lách Gmail +alias",
-    badgeVi: "Chặn cứng",
-    shortMeta: "Chuẩn hóa dấu chấm & +alias trùng khớp",
-    tone: "rose",
-    fullName: "Minh An (+alias)",
-    email: "m.i.n.h.a.n.dev+team2@gmail.com",
-    teamName: "PromptX",
-    ipPreview: "42.114.90.12 · 4G Viettel · iOS / Safari",
+  "vn-greentech-buildathon": {
+    viewsLabel: "2.3K lượt xem",
+    teamingCount: 2,
   },
-  {
-    id: "clean-new",
-    label: "Thí sinh mới hợp lệ",
-    badgeVi: "Hợp lệ",
-    shortMeta: "IP, thiết bị và email đều sạch",
-    tone: "emerald",
-    fullName: "Nguyễn Thu Trang",
-    email: "thutrang.ftu@gmail.com",
-    teamName: "EcoLink",
-    ipPreview: "118.70.128.44 · FPT Telecom · macOS / Safari",
+  "mit-50k-vietnam": {
+    viewsLabel: "6.8K lượt xem",
+    teamingCount: 5,
   },
-] as const;
+  "diamond-challenge-2026": {
+    viewsLabel: "4.2K lượt xem",
+    teamingCount: 3,
+  },
+  "neu-business-case": {
+    viewsLabel: "3.9K lượt xem",
+    teamingCount: 3,
+  },
+  "go-finance-2026": {
+    viewsLabel: "4.6K lượt xem",
+    teamingCount: 0,
+  },
+  "ptdttc-2026": {
+    viewsLabel: "3.4K lượt xem",
+    teamingCount: 0,
+  },
+  "csc-2026": {
+    viewsLabel: "2.9K lượt xem",
+    teamingCount: 0,
+  },
+};
 
-interface RegistrationApiResponse {
-  decision?: CloneDecision;
-  signalCode?: string;
-  headlineVi?: string;
-  detailVi?: string;
-  alertId?: string;
-  attemptsCount?: number;
-  teamId?: string;
-  effectiveIp?: string;
-  effectiveNetwork?: string;
-  effectiveDeviceLabel?: string;
+const TYPE_LABELS: Record<CompetitionType, string> = {
+  hackathon: "Hackathon",
+  case: "Thi giải tình huống",
+  pitch: "Pitch / Khởi nghiệp",
+  research: "Nghiên cứu / Bài viết",
+};
+
+interface SuggestionResponse {
+  suggestion?: CompetitionSuggestion;
   error?: string;
 }
 
-interface RegistrationFeedback {
-  decision: CloneDecision;
-  headlineVi: string;
-  detailVi: string;
-  alertId?: string;
-  attemptsCount?: number;
-  effectiveIp?: string;
-  effectiveNetwork?: string;
-  effectiveDeviceLabel?: string;
-}
-
-interface SubmissionResponse {
-  submission?: TrackSubmission;
-  assignedJudges?: PublicJudgeSummary[];
-  error?: string;
+interface TeamsSummaryResponse {
+  chatCounts?: Record<string, number>;
+  recruitingTeamCounts?: Record<string, number>;
 }
 
 interface IconProps {
@@ -195,24 +159,6 @@ function IconArrowRight({ className = "h-4 w-4" }: IconProps) {
   );
 }
 
-function IconArrowUpRight({ className = "h-4 w-4" }: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M7 17 17 7" />
-      <path d="M8 7h9v9" />
-    </svg>
-  );
-}
-
 function IconCalendar({ className = "h-4 w-4" }: IconProps) {
   return (
     <svg
@@ -229,29 +175,6 @@ function IconCalendar({ className = "h-4 w-4" }: IconProps) {
       <path d="M16 2v4" />
       <path d="M8 2v4" />
       <path d="M3 10h18" />
-    </svg>
-  );
-}
-
-function IconBuilding({ className = "h-4 w-4" }: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M6 22V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v18" />
-      <path d="M2 22h20" />
-      <path d="M10 8h.01" />
-      <path d="M14 8h.01" />
-      <path d="M10 12h.01" />
-      <path d="M14 12h.01" />
-      <path d="M10 16h4v6h-4z" />
     </svg>
   );
 }
@@ -314,25 +237,6 @@ function IconShieldCheck({ className = "h-4 w-4" }: IconProps) {
   );
 }
 
-function IconShieldAlert({ className = "h-4 w-4" }: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
-      <path d="M12 8v4" />
-      <path d="M12 16h.01" />
-    </svg>
-  );
-}
-
 function IconAlertTriangle({ className = "h-4 w-4" }: IconProps) {
   return (
     <svg
@@ -370,83 +274,6 @@ function IconCheckCircle({ className = "h-4 w-4" }: IconProps) {
   );
 }
 
-function IconUpload({ className = "h-4 w-4" }: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <path d="m17 8-5-5-5 5" />
-      <path d="M12 3v12" />
-    </svg>
-  );
-}
-
-function IconLayers({ className = "h-4 w-4" }: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="m12 2 9 4.5-9 4.5-9-4.5L12 2Z" />
-      <path d="m3 12 9 4.5 9-4.5" />
-      <path d="m3 17.5 9 4.5 9-4.5" />
-    </svg>
-  );
-}
-
-function IconServer({ className = "h-4 w-4" }: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <rect x="3" y="4" width="18" height="6" rx="1.5" />
-      <rect x="3" y="14" width="18" height="6" rx="1.5" />
-      <path d="M7 7h.01" />
-      <path d="M7 17h.01" />
-    </svg>
-  );
-}
-
-function IconGlobe({ className = "h-4 w-4" }: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3 12h18" />
-      <path d="M12 3a14.5 14.5 0 0 1 0 18 14.5 14.5 0 0 1 0-18Z" />
-    </svg>
-  );
-}
-
 function IconChevronDown({ className = "h-4 w-4" }: IconProps) {
   return (
     <svg
@@ -464,1536 +291,1342 @@ function IconChevronDown({ className = "h-4 w-4" }: IconProps) {
   );
 }
 
-function getInitials(name: string): string {
-  const tokens = name
-    .trim()
-    .split(/\s+/)
-    .filter((token) => token.length > 0 && !token.endsWith("."));
-  if (tokens.length === 0) return "GK";
-  if (tokens.length === 1) return tokens[0].slice(0, 2).toUpperCase();
-  return `${tokens[tokens.length - 2][0]}${tokens[tokens.length - 1][0]}`.toUpperCase();
+function IconFlame({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4" />
+    </svg>
+  );
 }
 
-const TONE_DOT_CLASS: Record<ScenarioTone, string> = {
-  rose: "bg-[#E11D48]",
-  amber: "bg-[#D97706]",
-  emerald: "bg-[#059669]",
-};
+function IconClock({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
 
-const TONE_BADGE_CLASS: Record<ScenarioTone, string> = {
-  rose: "bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]",
-  amber: "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]",
-  emerald: "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]",
-};
+function IconFilter({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M3 6h18" />
+      <path d="M7 12h10" />
+      <path d="M10 18h4" />
+    </svg>
+  );
+}
+
+function IconMessageSquare({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  );
+}
+
+function getDaysUntilDeadline(deadlineStr: string): number {
+  const isoParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(deadlineStr);
+  const slashParts = deadlineStr
+    .split("/")
+    .map((p) => Number.parseInt(p, 10));
+  const year = isoParts ? Number(isoParts[1]) : slashParts[2];
+  const month = isoParts ? Number(isoParts[2]) : slashParts[1];
+  const day = isoParts ? Number(isoParts[3]) : slashParts[0];
+  if (![day, month, year].every(Number.isFinite)) return 0;
+  const vnTodayStr = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  const todayParts = vnTodayStr.split("-").map((p) => Number.parseInt(p, 10));
+  if (todayParts.length !== 3 || todayParts.some((n) => Number.isNaN(n))) {
+    return 0;
+  }
+  const [todayYear, todayMonth, todayDay] = todayParts;
+  const deadlineUtc = Date.UTC(year, month - 1, day);
+  const todayUtc = Date.UTC(todayYear, todayMonth - 1, todayDay);
+  return Math.round((deadlineUtc - todayUtc) / 86_400_000);
+}
+
+function formatCountdownLabel(
+  daysLeft: number,
+  variant: "long" | "short"
+): string {
+  if (daysLeft === 0) return "Đóng hôm nay";
+  if (daysLeft < 0) return "Đã quá hạn";
+  return variant === "long"
+    ? `Còn ${daysLeft} ngày để ứng tuyển`
+    : `Còn ${daysLeft} ngày`;
+}
+
+function toggleArrayItem<T>(list: T[], value: T): T[] {
+  return list.includes(value)
+    ? list.filter((item) => item !== value)
+    : [...list, value];
+}
+
+function renderStatusBadge(status: CompetitionStatus) {
+  if (status === "ongoing") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+        <span
+          aria-hidden="true"
+          className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+        />
+        <span>Đang diễn ra</span>
+      </span>
+    );
+  }
+  if (status === "open") {
+    return (
+      <span className="shrink-0 rounded-full bg-[#16A34A] px-2.5 py-0.5 text-[11px] font-semibold text-white">
+        Đang mở đăng ký
+      </span>
+    );
+  }
+  if (status === "upcoming") {
+    return (
+      <span className="shrink-0 rounded-full bg-[#D97706] px-2.5 py-0.5 text-[11px] font-semibold text-white">
+        Sắp mở
+      </span>
+    );
+  }
+  return (
+    <span className="shrink-0 rounded-full border border-[#3C4357] bg-[#2B303E] px-2.5 py-0.5 text-[11px] font-semibold text-[#C6CCE0]">
+      Đã kết thúc
+    </span>
+  );
+}
 
 export default function CompetitionsPage() {
-  const { refreshSummary } = useOrganizerSummary();
+  const [competitions, setCompetitions] =
+    useState<Competition[]>(
+      DEMO_CATALOG_ENABLED
+        ? [...INITIAL_COMPETITIONS, ...DEMO_COMPETITIONS]
+        : []
+    );
+  const [catalogUnavailable, setCatalogUnavailable] = useState(false);
+  // Live per-competition community counts from GET /api/teams
+  const [chatCounts, setChatCounts] = useState<Record<string, number>>({});
+  const [recruitingTeamCounts, setRecruitingTeamCounts] = useState<
+    Record<string, number>
+  >({});
 
+  // Search & Multi-Facet Sidebar Filters
   const [query, setQuery] = useState("");
-  const [hostFilter, setHostFilter] = useState<"all" | CompetitionHostMode>(
-    "all"
-  );
-  const [selected, setSelected] = useState<Competition | null>(null);
-  const [modalTab, setModalTab] = useState<"register" | "submit">("register");
+  const [hostFilters, setHostFilters] = useState<CompetitionHostMode[]>([]);
+  const [statusFilters, setStatusFilters] = useState<CompetitionStatus[]>([]);
+  const [typeFilters, setTypeFilters] = useState<CompetitionType[]>([]);
+  const [trackFilters, setTrackFilters] = useState<TrackId[]>([]);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<FacetGroupKey, boolean>>({
+    host: true,
+    status: true,
+    type: true,
+    track: true,
+  });
 
-  const modalRef = useRef<HTMLDivElement | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
+  // Right sidebar trending expansion
+  const [showAllTrending, setShowAllTrending] = useState(false);
+
+  // Suggestion bar state (wired to POST /api/suggestions)
+  const [suggestInput, setSuggestInput] = useState("");
+  const [suggestPending, setSuggestPending] = useState(false);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [suggestNotice, setSuggestNotice] = useState<string | null>(null);
+
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Registration form (defaults to real server IP; demoScenarioId is strictly opt-in)
-  const [scenarioId, setScenarioId] = useState<string>("");
-  const [showDemoPresets, setShowDemoPresets] = useState<boolean>(false);
-  const [regName, setRegName] = useState<string>("");
-  const [regEmail, setRegEmail] = useState<string>("");
-  const [regTeam, setRegTeam] = useState<string>("");
-  const [regPending, setRegPending] = useState(false);
-  const [ipResult, setIpResult] = useState<RegistrationFeedback | null>(null);
+  // Fetch live per-competition chat & recruiting team counts on mount
+  useEffect(() => {
+    let active = true;
+    fetch("/api/public/competitions", { cache: "no-store" })
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error("Published competition catalog is unavailable.");
+        }
+        return res.json() as Promise<{ competitions: Competition[] }>;
+      })
+      .then((data) => {
+        if (!active || !data?.competitions) return;
+        const slugs = new Set(data.competitions.map((competition) => competition.slug));
+        setCompetitions([
+          ...data.competitions,
+          ...INITIAL_COMPETITIONS.filter((competition) => !slugs.has(competition.slug)),
+          ...(DEMO_CATALOG_ENABLED
+            ? DEMO_COMPETITIONS.filter((competition) => !slugs.has(competition.slug))
+            : []),
+        ]);
+        setCatalogUnavailable(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        if (DEMO_CATALOG_ENABLED) {
+          setCompetitions([...INITIAL_COMPETITIONS, ...DEMO_COMPETITIONS]);
+          setCatalogUnavailable(false);
+          return;
+        }
+        if (process.env.NODE_ENV === "production") {
+          setCompetitions([]);
+          setCatalogUnavailable(true);
+        }
+      });
 
-  // Track submit form
-  const [subTeam, setSubTeam] = useState("OrbitZero");
-  const [subUni, setSubUni] = useState(UNIVERSITIES_LIST[0]);
-  const [subTrack, setSubTrack] = useState<TrackId>("ai-tech");
-  const [subTitle, setSubTitle] = useState("");
-  const [subDeck, setSubDeck] = useState("https://pitch.hustlyspace.com/deck");
-  const [subDemo, setSubDemo] = useState("https://demo.vercel.app");
-  const [subPending, setSubPending] = useState(false);
-  const [subError, setSubError] = useState<string | null>(null);
-  const [subNeedsRegister, setSubNeedsRegister] = useState(false);
-  const [subReceipt, setSubReceipt] = useState<{
-    submission: TrackSubmission;
-    assignedJudges: PublicJudgeSummary[];
-  } | null>(null);
-
-  const counts = useMemo(() => {
-    const hosted = INITIAL_COMPETITIONS.filter(
-      (c) => c.hostMode === "hosted"
-    ).length;
-    const external = INITIAL_COMPETITIONS.filter(
-      (c) => c.hostMode === "external"
-    ).length;
-    return {
-      all: INITIAL_COMPETITIONS.length,
-      hosted,
-      external,
+    fetch("/api/teams")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: TeamsSummaryResponse | null) => {
+        if (!active || !data) return;
+        if (data.chatCounts) setChatCounts(data.chatCounts);
+        if (data.recruitingTeamCounts) {
+          setRecruitingTeamCounts(data.recruitingTeamCounts);
+        }
+      })
+      .catch(() => {
+        // Non-blocking fallback when offline
+      });
+    return () => {
+      active = false;
     };
   }, []);
 
+  // Precompute dynamic days-left map per competition from local or ISO dates.
+  const daysLeftByCompId = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const c of competitions) {
+      map[c.id] = getDaysUntilDeadline(c.deadline);
+    }
+    return map;
+  }, [competitions]);
+
+  // Facet counts across the public catalog.
+  const facetCounts = useMemo(() => {
+    const host: Record<CompetitionHostMode, number> = {
+      hosted: 0,
+      external: 0,
+    };
+    const status: Record<CompetitionStatus, number> = {
+      open: 0,
+      ongoing: 0,
+      upcoming: 0,
+      ended: 0,
+    };
+    const type: Record<CompetitionType, number> = {
+      hackathon: 0,
+      case: 0,
+      pitch: 0,
+      research: 0,
+    };
+    const track: Record<TrackId, number> = {
+      "ai-tech": 0,
+      edtech: 0,
+      fintech: 0,
+      "social-impact": 0,
+    };
+
+    for (const c of competitions) {
+      host[c.hostMode] += 1;
+      status[c.status] += 1;
+      type[c.type] += 1;
+      if (c.tracks) {
+        for (const tr of c.tracks) {
+          track[tr.id] += 1;
+        }
+      }
+    }
+    return { host, status, type, track };
+  }, [competitions]);
+
+  // Filter competitions using all active facets + search query
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return INITIAL_COMPETITIONS.filter((c) => {
-      if (hostFilter !== "all" && c.hostMode !== hostFilter) return false;
-      if (
-        q &&
-        !c.title.toLowerCase().includes(q) &&
-        !c.organizer.toLowerCase().includes(q)
-      ) {
+    const normalizedQuery = query.trim().toLowerCase();
+    return competitions.filter((c) => {
+      if (hostFilters.length > 0 && !hostFilters.includes(c.hostMode)) {
         return false;
       }
-      return true;
+      if (statusFilters.length > 0 && !statusFilters.includes(c.status)) {
+        return false;
+      }
+      if (typeFilters.length > 0 && !typeFilters.includes(c.type)) {
+        return false;
+      }
+      if (trackFilters.length > 0) {
+        const compTrackIds = c.tracks?.map((t) => t.id) ?? [];
+        if (!trackFilters.some((tf) => compTrackIds.includes(tf))) {
+          return false;
+        }
+      }
+      if (!normalizedQuery) return true;
+      return (
+        c.title.toLowerCase().includes(normalizedQuery) ||
+        c.organizer.toLowerCase().includes(normalizedQuery) ||
+        c.summaryVi.toLowerCase().includes(normalizedQuery) ||
+        c.location.toLowerCase().includes(normalizedQuery) ||
+        TYPE_LABELS[c.type].toLowerCase().includes(normalizedQuery) ||
+        (c.tracks?.some((t) =>
+          `${t.nameVi} ${t.shortLabel}`.toLowerCase().includes(normalizedQuery)
+        ) ??
+          false)
+      );
     });
-  }, [hostFilter, query]);
+  }, [competitions, query, hostFilters, statusFilters, typeFilters, trackFilters]);
 
-  const closeModal = useCallback(() => {
-    setSelected(null);
-    const opener = openerRef.current;
-    if (opener) {
-      window.setTimeout(() => opener.focus(), 0);
-    }
-  }, []);
+  // Prioritize active competitions first in Đang thịnh hành
+  const allTrendingCompetitions = useMemo(() => {
+    return [...competitions].sort((a, b) => {
+      const aEnded = a.status === "ended" ? 1 : 0;
+      const bEnded = b.status === "ended" ? 1 : 0;
+      if (aEnded !== bEnded) return aEnded - bEnded;
+      return b.participantsCount - a.participantsCount;
+    });
+  }, [competitions]);
 
-  // Full WAI-ARIA modal keyboard support: Escape close + focus trap + body scroll lock
-  useEffect(() => {
-    if (!selected) return;
-    const dialog = modalRef.current;
-    const focusables = dialog?.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    );
-    focusables?.[0]?.focus();
+  const visibleTrendingCompetitions = useMemo(
+    () =>
+      showAllTrending
+        ? allTrendingCompetitions
+        : allTrendingCompetitions.slice(0, 4),
+    [allTrendingCompetitions, showAllTrending]
+  );
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeModal();
-        return;
-      }
-      if (e.key === "Tab" && dialog) {
-        const list = Array.from(
-          dialog.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-          )
-        );
-        if (list.length === 0) return;
-        const first = list[0];
-        const last = list[list.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
+  // Hạn nộp sắp tới: strictly active non-ended competitions sorted by dynamic daysLeft ascending
+  const upcomingDeadlineCompetitions = useMemo(() => {
+    return competitions.filter((c) => c.status !== "ended")
+      .sort((a, b) => {
+        const daysA = daysLeftByCompId[a.id] ?? 9999;
+        const daysB = daysLeftByCompId[b.id] ?? 9999;
+        return daysA - daysB;
+      })
+      .slice(0, 4);
+  }, [competitions, daysLeftByCompId]);
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [selected, closeModal]);
+  const activeFacetCount =
+    hostFilters.length +
+    statusFilters.length +
+    typeFilters.length +
+    trackFilters.length;
+  const hasAnyFilter = activeFacetCount > 0 || query.trim().length > 0;
 
-  const openModal = (
-    comp: Competition,
-    tab: "register" | "submit",
-    trigger: HTMLElement
-  ) => {
-    openerRef.current = trigger;
-    setSelected(comp);
-    setModalTab(tab);
-    setScenarioId("");
-    setShowDemoPresets(false);
-    setIpResult(null);
-    setSubReceipt(null);
-    setSubError(null);
-    setSubNeedsRegister(false);
-    if (comp.tracks && comp.tracks.length > 0) {
-      setSubTrack(comp.tracks[0].id);
-    }
+  const clearAllFilters = () => {
+    setQuery("");
+    setHostFilters([]);
+    setStatusFilters([]);
+    setTypeFilters([]);
+    setTrackFilters([]);
   };
 
-  const applyProfile = (p: IpTestProfile) => {
-    setScenarioId(p.id);
-    setRegName(p.fullName);
-    setRegEmail(p.email);
-    setRegTeam(p.teamName);
-    setIpResult(null);
+  const toggleGroup = (key: FacetGroupKey) => {
+    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const resetToRealIp = () => {
-    setScenarioId("");
-    setIpResult(null);
-  };
-
-  const handleRegister = async (e: FormEvent) => {
+  const handleSuggestSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selected) return;
-    setRegPending(true);
-    setIpResult(null);
-    try {
-      const payload: {
-        competitionId: string;
-        fullName: string;
-        email: string;
-        teamName: string;
-        demoScenarioId?: string;
-      } = {
-        competitionId: selected.id,
-        fullName: regName.trim(),
-        email: regEmail.trim(),
-        teamName: regTeam.trim(),
-      };
-      if (scenarioId) {
-        payload.demoScenarioId = scenarioId;
-      }
-
-      const res = await fetch("/api/registrations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = (await res.json()) as RegistrationApiResponse;
-      if (res.status === 409 || data.decision === "BLOCKED") {
-        setIpResult({
-          decision: "BLOCKED",
-          headlineVi: data.headlineVi ?? "Đăng ký bị chặn bởi hệ thống chống clone",
-          detailVi:
-            data.detailVi ??
-            data.error ??
-            "Phát hiện trùng lặp IP/thiết bị hoặc email đã đăng ký trước đó.",
-          alertId: data.alertId,
-          attemptsCount: data.attemptsCount,
-          effectiveIp: data.effectiveIp,
-          effectiveNetwork: data.effectiveNetwork,
-          effectiveDeviceLabel: data.effectiveDeviceLabel,
-        });
-        void refreshSummary();
-      } else if (!res.ok && !data.decision) {
-        setIpResult({
-          decision: "INVALID_INPUT",
-          headlineVi: "Không thể đăng ký",
-          detailVi: data.error ?? "Không thể hoàn tất đăng ký lúc này.",
-        });
-      } else {
-        const decision = data.decision ?? "INVALID_INPUT";
-        setIpResult({
-          decision,
-          headlineVi: data.headlineVi ?? "Kết quả đăng ký",
-          detailVi: data.detailVi ?? data.error ?? "",
-          alertId: data.alertId,
-          attemptsCount: data.attemptsCount,
-          effectiveIp: data.effectiveIp,
-          effectiveNetwork: data.effectiveNetwork,
-          effectiveDeviceLabel: data.effectiveDeviceLabel,
-        });
-        if (decision === "ALLOWED" || decision === "SHARED_WIFI_REVIEW") {
-          setSubTeam(regTeam.trim());
-        }
-        void refreshSummary();
-      }
-    } catch {
-      setIpResult({
-        decision: "INVALID_INPUT",
-        headlineVi: "Lỗi kết nối",
-        detailVi: "Không thể kết nối máy chủ kiểm tra đăng ký.",
-      });
-    } finally {
-      setRegPending(false);
-    }
-  };
-
-  const handleTrackSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!selected || selected.hostMode !== "hosted") return;
-    if (!subTitle.trim()) {
-      setSubError("Vui lòng nhập tên dự án (không được để trống).");
-      setSubNeedsRegister(false);
+    const cleaned = suggestInput.trim();
+    if (!cleaned) {
+      setSuggestError("Vui lòng dán link hoặc nhập tên cuộc thi bạn muốn đề xuất.");
+      setSuggestNotice(null);
       return;
     }
 
-    setSubPending(true);
-    setSubError(null);
-    setSubNeedsRegister(false);
-    setSubReceipt(null);
-
+    setSuggestPending(true);
+    setSuggestError(null);
+    setSuggestNotice(null);
     try {
-      const res = await fetch("/api/submissions", {
+      const res = await fetch("/api/suggestions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          competitionId: selected.id,
-          teamName: subTeam.trim(),
-          university: subUni,
-          trackId: subTrack,
-          projectTitle: subTitle.trim(),
-          pitchDeckUrl: subDeck.trim(),
-          demoUrl: subDemo.trim(),
-        }),
+        body: JSON.stringify({ input: cleaned }),
       });
-      const data = (await res.json()) as SubmissionResponse;
-      if (!res.ok || !data.submission) {
-        setSubError(data.error ?? "Không thể nộp bài lúc này.");
-        if (res.status === 401 || res.status === 403) {
-          setSubNeedsRegister(true);
-        }
-      } else {
-        setSubReceipt({
-          submission: data.submission,
-          assignedJudges: data.assignedJudges ?? [],
-        });
-        setSubTitle("");
+      const data = (await res.json()) as SuggestionResponse;
+      if (!res.ok || !data.suggestion) {
+        setSuggestError(
+          data.error ?? "Không thể gửi đề xuất lúc này. Vui lòng thử lại."
+        );
+        return;
       }
+      setSuggestNotice(
+        `Đã ghi nhận đề xuất (${data.suggestion.id}): “${data.suggestion.input}” — đội ngũ hustly sẽ kiểm duyệt và bổ sung trong 24h.`
+      );
+      setSuggestInput("");
     } catch {
-      setSubError("Lỗi kết nối máy chủ khi nộp bài.");
+      setSuggestError("Lỗi kết nối máy chủ khi gửi đề xuất cuộc thi.");
     } finally {
-      setSubPending(false);
+      setSuggestPending(false);
     }
   };
 
-  const modalTracks = selected?.tracks ?? HACK_TRACKS;
-  const activeScenario = IP_TEST_PROFILES.find((p) => p.id === scenarioId);
-  const isFiltered = query.trim().length > 0 || hostFilter !== "all";
-
   return (
-    <div className="bg-white">
-      {/* Rich Editorial Deep-Navy Sub-Header with Subtle Sky Horizon */}
-      <section className="subhero-sky dark-surface overflow-hidden pb-16 pt-11 text-white sm:pb-20 sm:pt-14">
-        <div className="mx-auto flex max-w-[1160px] flex-col justify-between gap-6 px-6 sm:flex-row sm:items-end">
-          <div className="max-w-2xl">
-            <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-white/15 bg-white/[0.08] px-3.5 py-1 text-[13px] font-medium text-[#E2E8F8]">
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 rounded-full bg-[#60A5FA]"
-              />
-              <span>
-                {counts.hosted} sự kiện hustly buddy · {counts.external} cuộc
-                thi nguồn ngoài
-              </span>
-            </div>
-
-            <h1 className="mt-4 text-[34px] font-bold tracking-[-0.03em] text-white sm:text-[42px]">
-              Cuộc thi &amp; Hackathon
-            </h1>
-            <p className="mt-2.5 text-[15.5px] leading-[1.65] text-[#DCE2F7] sm:text-[16px]">
-              Sự kiện{" "}
-              <strong className="font-semibold text-white">hustly buddy</strong>{" "}
-              hỗ trợ đăng ký kiểm tra IP từ máy chủ và nộp bài theo Track trực
-              tiếp. Cuộc thi nguồn ngoài dẫn thẳng tới cổng chính thức của BTC.
+    <div
+      className="dark-surface min-h-screen bg-[#14161A] text-white"
+      style={{
+        backgroundImage:
+          "radial-gradient(ellipse 80% 340px at 50% 0%, rgba(28, 63, 148, 0.36), rgba(45, 29, 98, 0.16) 45%, transparent 75%)",
+        backgroundRepeat: "no-repeat",
+      }}
+    >
+      <div className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6">
+        <h1 className="sr-only">Khám phá cuộc thi trên hustly.space</h1>
+        {competitions.some((competition) => competition.isDemo) && (
+          <div
+            className="mb-4 flex items-start gap-3 rounded-xl border border-amber-400/30 bg-amber-400/[0.08] px-4 py-3 text-[12px] leading-relaxed text-amber-100"
+            role="note"
+          >
+            <span className="shrink-0 rounded-full bg-amber-300 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#211A0B]">
+              Demo
+            </span>
+            <p>
+              Các cuộc thi có nhãn <strong>Mô phỏng</strong> là dữ liệu giả lập
+              để trình diễn sản phẩm, không phải sự kiện thật và không nhận đăng
+              ký chính thức.
             </p>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-3">
-            <Link
-              href="/matching"
-              className="btn-outline-on-dark group w-fit px-5 py-2.5 text-[14px]"
-            >
-              <IconUsers className="h-4 w-4 text-[#C7D2FE]" />
-              <span>Tìm đồng đội</span>
-              <IconArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" />
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Crisp White Canvas with Floating Search & Filter Toolbar */}
-      <div className="mx-auto max-w-[1160px] px-6 pb-16">
-        {/* Elevated Floating Search & Filter Bar */}
-        <div className="relative z-10 -mt-8 rounded-[14px] border border-[#E2E6F0] bg-white p-2.5 shadow-[0_14px_34px_-14px_rgba(4,7,26,0.18),0_2px_6px_-1px_rgba(4,7,26,0.06)] sm:p-3">
-          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-            {/* Search Input with Inline Icon & Clear CTA */}
-            <div className="relative flex-1 lg:max-w-[440px]">
-              <label htmlFor="comp-search" className="sr-only">
-                Tìm tên cuộc thi hoặc đơn vị tổ chức
-              </label>
-              <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#52596E]" />
-              <input
-                ref={searchInputRef}
-                id="comp-search"
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Tìm cuộc thi, đơn vị tổ chức..."
-                className="w-full rounded-[10px] border border-[#DCE1EE] bg-[#F8FAFC] py-2.5 pl-10 pr-9 text-[14px] text-[#0B0F1C] placeholder:text-[#5A6278] transition-colors focus:border-[#3350C8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#3350C8]/20 [&::-webkit-search-cancel-button]:appearance-none sm:text-[14.5px]"
-              />
-              {query.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery("");
-                    searchInputRef.current?.focus();
-                  }}
-                  aria-label="Xóa từ khóa tìm kiếm"
-                  className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-[#52596E] transition-colors hover:bg-[#E8ECF4] hover:text-[#0B0F1C]"
-                >
-                  <IconX className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* Segmented Filter Tabs */}
-            <div
-              role="group"
-              aria-label="Lọc theo hình thức tổ chức"
-              className="flex items-center justify-between gap-1 rounded-[10px] border border-[#E4E7F0] bg-[#F4F6FB] p-1 text-[12px] sm:inline-flex sm:w-auto sm:text-[13.5px]"
-            >
-              {(
-                [
-                  ["all", "Tất cả", counts.all],
-                  ["hosted", "hustly buddy", counts.hosted],
-                  ["external", "Nguồn ngoài", counts.external],
-                ] as const
-              ).map(([key, label, count]) => {
-                const active = hostFilter === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setHostFilter(key)}
-                    className={
-                      active
-                        ? "inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[8px] bg-white px-2 py-2 font-semibold text-[#0B0F1C] shadow-[0_1px_3px_rgba(11,15,28,0.1)] ring-1 ring-[#E2E6F0] transition-all sm:gap-1.5 sm:px-3.5"
-                        : "inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-2 py-2 font-medium text-[#52596E] transition-colors hover:text-[#0B0F1C] sm:gap-1.5 sm:px-3.5"
-                    }
-                  >
-                    {key === "hosted" && (
-                      <span
-                        aria-hidden="true"
-                        className="hidden h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#3350C8] sm:inline-block"
-                      />
-                    )}
-                    <span>{label}</span>
-                    <span
-                      className={
-                        active
-                          ? "rounded-full bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3350C8] sm:text-[11.5px]"
-                          : "rounded-full bg-[#E6EAF2] px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-[#52596E] sm:text-[11.5px]"
-                      }
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Live Result Count & Quick Reset Row */}
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[13.5px] text-[#52596E]">
-          <p>
-            Đang hiển thị{" "}
-            <strong className="font-semibold tabular-nums text-[#0B0F1C]">
-              {filtered.length}
-            </strong>{" "}
-            / {counts.all} cuộc thi
-            {query.trim() ? (
-              <>
-                {" "}
-                cho từ khóa{" "}
-                <span className="font-medium text-[#0B0F1C]">
-                  “{query.trim()}”
-                </span>
-              </>
-            ) : null}
-          </p>
-
-          {isFiltered && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery("");
-                setHostFilter("all");
-              }}
-              className="inline-flex items-center gap-1 font-medium text-[#3350C8] hover:underline"
-            >
-              <IconX className="h-3.5 w-3.5" />
-              <span>Đặt lại bộ lọc</span>
-            </button>
-          )}
-        </div>
-
-        {/* Empty State */}
-        {filtered.length === 0 ? (
-          <div className="light-card mt-5 flex flex-col items-center justify-center px-6 py-14 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[#E2E6F0] bg-[#F8FAFC] text-[#52596E]">
-              <IconSearch className="h-5 w-5" />
-            </div>
-            <p className="mt-4 text-[17px] font-semibold text-[#0B0F1C]">
-              Không tìm thấy cuộc thi phù hợp
-            </p>
-            <p className="mt-1.5 max-w-md text-[14px] text-[#52596E]">
-              Thử từ khóa khác hoặc đặt lại bộ lọc để xem toàn bộ{" "}
-              {counts.all} cuộc thi đang có trên hệ thống.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setQuery("");
-                setHostFilter("all");
-              }}
-              className="btn-light-outline mt-5"
-            >
-              Xóa bộ lọc
-            </button>
-          </div>
-        ) : (
-          <div className="mt-5 grid gap-6 md:grid-cols-2">
-            {filtered.map((comp) => {
-              const isHosted = comp.hostMode === "hosted";
-              return (
-                <article
-                  key={comp.id}
-                  className="light-card-hover group relative flex flex-col overflow-hidden"
-                >
-                  {/* 3px Visual-Scanning Top Accent Hairline */}
-                  <div
-                    aria-hidden="true"
-                    className={
-                      isHosted
-                        ? "h-[3px] w-full bg-gradient-to-r from-[#7C3AED] via-[#4F46E5] to-[#3350C8]"
-                        : "h-[3px] w-full bg-[#CBD5E1]"
-                    }
-                  />
-
-                  <div className="flex flex-1 flex-col p-6 sm:p-7">
-                    {/* Top Meta Badges & Deadline */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={
-                            isHosted
-                              ? "inline-flex items-center gap-1.5 rounded-full border border-[#DDD6FE] bg-[#F5F3FF] px-2.5 py-0.5 text-[12.5px] font-semibold text-[#6D28D9]"
-                              : "inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[12.5px] font-medium text-[#475569]"
-                          }
-                        >
-                          {isHosted ? (
-                            <span
-                              aria-hidden="true"
-                              className="h-1.5 w-1.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#3350C8]"
-                            />
-                          ) : (
-                            <IconGlobe className="h-3.5 w-3.5 text-[#64748B]" />
-                          )}
-                          <span>
-                            {isHosted
-                              ? "hustly buddy · Trực tiếp"
-                              : "Nguồn ngoài"}
-                          </span>
-                        </span>
-
-                        {comp.status === "upcoming" ? (
-                          <span className="inline-flex items-center rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[12px] font-semibold text-[#92400E]">
-                            Sắp mở
-                          </span>
-                        ) : comp.status === "ongoing" ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-0.5 text-[12px] font-semibold text-[#047857]">
-                            <span
-                              aria-hidden="true"
-                              className="h-1.5 w-1.5 rounded-full bg-[#059669]"
-                            />
-                            Đang diễn ra
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center rounded-full border border-[#DBEAFE] bg-[#EFF6FF] px-2.5 py-0.5 text-[12px] font-medium text-[#1D4ED8]">
-                            Đang mở
-                          </span>
-                        )}
-                      </div>
-
-                      <span className="inline-flex items-center gap-1.5 text-[13px] font-medium tabular-nums text-[#52596E]">
-                        <IconCalendar className="h-3.5 w-3.5 text-[#52596E]" />
-                        <span>Hạn {comp.deadline}</span>
-                      </span>
-                    </div>
-
-                    {/* Title & Organizer/Location */}
-                    <h2 className="mt-4 text-[21px] font-bold leading-[1.24] tracking-[-0.025em] text-[#0B0F1C] sm:text-[22px]">
-                      {comp.title}
-                    </h2>
-
-                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13.5px] text-[#52596E]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <IconBuilding className="h-3.5 w-3.5 shrink-0 text-[#52596E]" />
-                        <span>{comp.organizer}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <IconMapPin className="h-3.5 w-3.5 shrink-0 text-[#52596E]" />
-                        <span>{comp.location}</span>
-                      </span>
-                    </div>
-
-                    {/* Description */}
-                    <p className="mt-3.5 flex-1 text-[14.5px] leading-[1.65] text-[#3B4256]">
-                      {comp.summaryVi}
-                    </p>
-
-                    {/* Track Pills (Hosted) or Portal Source Chip (External) */}
-                    {isHosted && comp.tracks ? (
-                      <div className="mt-4 flex flex-wrap items-center gap-1.5">
-                        <span className="mr-0.5 inline-flex items-center gap-1 text-[12px] font-medium text-[#52596E]">
-                          <IconLayers className="h-3.5 w-3.5 text-[#3350C8]" />
-                          <span>Track:</span>
-                        </span>
-                        {comp.tracks.map((t) => (
-                          <span
-                            key={t.id}
-                            className="inline-flex items-center rounded-full border border-[#DCE4FF] bg-[#F3F6FF] px-2.5 py-0.5 text-[12.5px] font-medium text-[#2A44B5]"
-                          >
-                            {t.shortLabel}
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="mt-4 flex flex-wrap items-center gap-2 text-[12.5px] text-[#52596E]">
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 font-medium text-[#475569]">
-                          <IconGlobe className="h-3.5 w-3.5 text-[#52596E]" />
-                          <span>
-                            {comp.externalSourceLabel ?? "Cổng BTC riêng"}
-                          </span>
-                        </span>
-                        <span>Lịch trình {comp.timeline}</span>
-                      </div>
-                    )}
-
-                    {/* Trophy Prize Highlight Box & Participant Count */}
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#E7ECF6] bg-[#F8FAFD] px-3.5 py-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]">
-                          <IconTrophy className="h-4 w-4" />
-                        </div>
-                        <div>
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#52596E]">
-                            Giải thưởng
-                          </span>
-                          <span className="font-display block text-[15px] font-semibold text-[#0B0F1C]">
-                            {comp.prizePool}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F4] bg-white px-3 py-1 text-[13px] font-medium tabular-nums text-[#3B4256]">
-                        <IconUsers className="h-3.5 w-3.5 text-[#3350C8]" />
-                        <span>{comp.participantsCount} thí sinh</span>
-                      </div>
-                    </div>
-
-                    {/* Action Footer */}
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#ECEEF5] pt-4">
-                      <span className="text-[12.5px] font-medium text-[#52596E]">
-                        {isHosted
-                          ? comp.status === "upcoming"
-                            ? `Mở cổng ${comp.timeline}`
-                            : comp.timeline
-                          : "Nộp hồ sơ tại cổng BTC"}
-                      </span>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {isHosted ? (
-                          comp.status === "upcoming" ? (
-                            <button
-                              type="button"
-                              onClick={(e) =>
-                                openModal(comp, "register", e.currentTarget)
-                              }
-                              className="btn-light-outline py-2 text-[13.5px]"
-                            >
-                              <IconCalendar className="h-4 w-4 text-[#52596E]" />
-                              <span>Xem lịch mở cổng</span>
-                            </button>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={(e) =>
-                                  openModal(comp, "register", e.currentTarget)
-                                }
-                                className="btn-light-outline py-2 text-[13.5px]"
-                              >
-                                <IconShieldCheck className="h-4 w-4 text-[#3350C8]" />
-                                <span>Đăng ký đội</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) =>
-                                  openModal(comp, "submit", e.currentTarget)
-                                }
-                                className="btn-cobalt py-2 text-[13.5px]"
-                              >
-                                <IconUpload className="h-4 w-4" />
-                                <span>Nộp bài Track</span>
-                              </button>
-                            </>
-                          )
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={(e) =>
-                              openModal(comp, "register", e.currentTarget)
-                            }
-                            className="btn-light-outline py-2 text-[13.5px]"
-                          >
-                            <span>Xem thông tin</span>
-                            <IconArrowUpRight className="h-4 w-4 text-[#52596E]" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
           </div>
         )}
-      </div>
 
-      {/* Accessible WAI-ARIA Dialog Modal */}
-      {selected && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#04071A]/65 p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeModal();
+        {/* Full-Width Top Search Row */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
           }}
+          className="mb-4 flex items-center gap-2.5 sm:mb-6 sm:gap-3"
         >
-          <div
-            ref={modalRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="comp-modal-title"
-            className="max-h-[92vh] w-full max-w-[620px] overflow-y-auto rounded-[16px] border border-[#DCE1EE] bg-white text-[#0B0F1C] shadow-[0_24px_64px_-16px_rgba(4,7,26,0.38)]"
-          >
-            {/* Accent Top Band */}
-            <div
-              aria-hidden="true"
-              className={
-                selected.hostMode === "hosted"
-                  ? "h-[3px] w-full bg-gradient-to-r from-[#7C3AED] via-[#4F46E5] to-[#3350C8]"
-                  : "h-[3px] w-full bg-[#CBD5E1]"
-              }
+          <div className="relative min-w-0 flex-1">
+            <label htmlFor="comp-search" className="sr-only">
+              Tìm theo tên cuộc thi hoặc từ khoá
+            </label>
+            <input
+              ref={searchInputRef}
+              id="comp-search"
+              type="search"
+              aria-label="Tìm theo tên cuộc thi hoặc từ khoá"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Tìm theo tên cuộc thi hoặc từ khoá"
+              className="w-full rounded-xl border border-[#2D3240] bg-[#181B22] py-3 pl-4 pr-10 text-[14.5px] text-white placeholder-[#8B93A7] transition-colors focus:border-[#6C86FF] focus:outline-none focus:ring-2 focus:ring-[#6C86FF]/30 [&::-webkit-search-cancel-button]:appearance-none sm:text-[15px]"
             />
+            {query.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  searchInputRef.current?.focus();
+                }}
+                aria-label="Xóa từ khóa tìm kiếm"
+                className="absolute right-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[#9BA3B8] transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <IconX className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            onClick={() => searchInputRef.current?.focus()}
+            className="shrink-0 rounded-xl bg-white px-4 py-3 text-[14px] font-semibold text-[#0B0F1C] transition-colors hover:bg-[#EEF1FF] sm:px-6 sm:text-[15px]"
+          >
+            Tìm kiếm
+          </button>
+        </form>
 
-            {/* Soft-Tinted Modal Header */}
-            <div className="border-b border-[#EAEDF5] bg-gradient-to-b from-[#F8F9FE] to-white px-6 py-5 sm:px-7">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={
-                        selected.hostMode === "hosted"
-                          ? "inline-flex items-center gap-1.5 rounded-full border border-[#DDD6FE] bg-[#F5F3FF] px-2.5 py-0.5 text-[12px] font-semibold text-[#6D28D9]"
-                          : "inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[12px] font-medium text-[#475569]"
-                      }
-                    >
-                      {selected.hostMode === "hosted"
-                        ? "hustly buddy · Tổ chức trực tiếp"
-                        : "Cuộc thi nguồn ngoài"}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[12.5px] font-medium tabular-nums text-[#52596E]">
-                      <IconCalendar className="h-3.5 w-3.5" />
-                      <span>Hạn {selected.deadline}</span>
-                    </span>
-                  </div>
+        {/* Mobile Collapsible Filter Toggle (< lg) */}
+        <div className="mb-4 lg:hidden">
+          <button
+            type="button"
+            aria-expanded={showMobileFilters}
+            aria-controls="competitions-filter-panel"
+            onClick={() => setShowMobileFilters((prev) => !prev)}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#2A2E3A] bg-[#1B1E26] px-4 py-3 text-left transition-colors hover:border-[#47516B]"
+          >
+            <span className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-white">
+              <IconFilter className="h-4 w-4 text-[#93B4FF]" />
+              <span>Bộ lọc cuộc thi</span>
+              {activeFacetCount > 0 && (
+                <span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold tabular-nums text-[#0B0F1C]">
+                  {activeFacetCount}
+                </span>
+              )}
+            </span>
+            <span className="inline-flex items-center gap-2 text-[12.5px] text-[#9BA3B8]">
+              <span>
+                {filtered.length}/{competitions.length} kết quả
+              </span>
+              <IconChevronDown
+                className={
+                  showMobileFilters
+                    ? "h-4 w-4 rotate-180 text-white transition-transform"
+                    : "h-4 w-4 text-[#9BA3B8] transition-transform"
+                }
+              />
+            </span>
+          </button>
+        </div>
 
-                  <h2
-                    id="comp-modal-title"
-                    className="mt-2.5 text-[22px] font-bold leading-[1.2] tracking-[-0.025em] text-[#0B0F1C] sm:text-[24px]"
-                  >
-                    {selected.title}
-                  </h2>
-
-                  <p className="mt-1 text-[13px] text-[#52596E]">
-                    {selected.organizer} · {selected.location} ·{" "}
-                    <strong className="font-semibold text-[#0B0F1C]">
-                      {selected.prizePool}
-                    </strong>
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  aria-label="Đóng hộp thoại"
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[#D8DDE9] bg-white text-[#52596E] transition-colors hover:border-[#0B0F1C] hover:bg-[#F8FAFC] hover:text-[#0B0F1C]"
-                >
-                  <IconX className="h-4 w-4" />
-                </button>
+        {/* 3-Column Main Grid */}
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[248px_minmax(0,1fr)_300px]">
+          {/* LEFT SIDEBAR: Bộ lọc (collapsed by default on < lg mobile) */}
+          <aside
+            id="competitions-filter-panel"
+            aria-label="Bộ lọc cuộc thi"
+            className={
+              showMobileFilters
+                ? "block rounded-2xl border border-[#2A2E3A] bg-[#1B1E26] p-4"
+                : "hidden rounded-2xl border border-[#2A2E3A] bg-[#1B1E26] p-4 lg:block"
+            }
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[16px] font-semibold text-white">Bộ lọc</h2>
+                {activeFacetCount > 0 && (
+                  <span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold tabular-nums text-[#0B0F1C]">
+                    {activeFacetCount}
+                  </span>
+                )}
               </div>
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                disabled={!hasAnyFilter}
+                className="inline-flex items-center gap-1 rounded-full border border-[#323746] bg-[#14161A] px-3 py-1 text-xs font-medium text-[#C6CCE0] transition-colors hover:border-[#6C86FF] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <IconX className="h-3 w-3" />
+                <span>Xoá tất cả</span>
+              </button>
             </div>
 
-            {/* Modal Content */}
-            <div className="px-6 py-5 sm:px-7 sm:py-6">
-              {selected.hostMode === "external" ? (
-                <div className="space-y-4">
-                  <p className="text-[14.5px] leading-[1.65] text-[#3B4256]">
-                    {selected.summaryVi}
-                  </p>
-
-                  <div className="grid grid-cols-2 gap-3 rounded-[10px] border border-[#E4E7F0] bg-[#F8FAFD] p-4 text-[13.5px]">
-                    <div>
-                      <span className="block text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[#52596E]">
-                        Giải thưởng
-                      </span>
-                      <span className="mt-0.5 block font-semibold text-[#0B0F1C]">
-                        {selected.prizePool}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[#52596E]">
-                        Thời gian
-                      </span>
-                      <span className="mt-0.5 block font-semibold text-[#0B0F1C]">
-                        {selected.timeline}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-3 rounded-[10px] border border-[#E4E7F0] bg-[#F8FAFC] p-4 text-[14px] text-[#52596E]">
-                    <IconGlobe className="mt-0.5 h-4 w-4 shrink-0 text-[#3350C8]" />
-                    <p>
-                      Cuộc thi do{" "}
-                      <strong className="font-semibold text-[#0B0F1C]">
-                        {selected.organizer}
-                      </strong>{" "}
-                      tổ chức trên cổng riêng. Bạn có thể ghép đội trên
-                      hustly.space trước rồi chuyển sang cổng BTC để nộp hồ sơ.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-3 pt-1">
-                    <a
-                      href={selected.externalUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-cobalt"
-                    >
-                      <span>
-                        Mở {selected.externalSourceLabel ?? "cổng BTC"}
-                      </span>
-                      <IconArrowUpRight className="h-4 w-4" />
-                    </a>
-                    <Link
-                      href="/matching"
-                      onClick={closeModal}
-                      className="btn-light-outline"
-                    >
-                      <IconUsers className="h-4 w-4 text-[#3350C8]" />
-                      <span>Ghép đội trước</span>
-                    </Link>
-                  </div>
-                </div>
-              ) : selected.status === "upcoming" ? (
-                <div className="space-y-4">
-                  <p className="text-[14.5px] leading-[1.65] text-[#3B4256]">
-                    {selected.summaryVi}
-                  </p>
-
-                  <div
-                    role="status"
-                    className="flex items-start gap-3 rounded-[10px] border border-[#FDE68A] bg-[#FFFBEB] p-4 text-[14px] text-[#92400E]"
-                  >
-                    <IconCalendar className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
-                    <div>
-                      Cổng đăng ký đội và nộp bài theo Track cho{" "}
-                      <strong>{selected.title}</strong> sẽ mở theo lịch{" "}
-                      <strong>{selected.timeline}</strong>. Bạn có thể lập đội
-                      trước tại trang Ghép đội.
-                    </div>
-                  </div>
-
-                  {selected.tracks && selected.tracks.length > 0 && (
-                    <div>
-                      <span className="block text-[12.5px] font-semibold text-[#52596E]">
-                        Các Track dự kiến mở nhận bài
-                      </span>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {selected.tracks.map((tr) => (
+            {/* Facet 1: HÌNH THỨC */}
+            <div className="mt-3.5 border-t border-[#262A36] pt-3.5">
+              <button
+                type="button"
+                aria-expanded={openGroups.host}
+                aria-controls="facet-host"
+                onClick={() => toggleGroup("host")}
+                className="flex w-full items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#8E96AB] transition-colors hover:text-white"
+              >
+                <span>HÌNH THỨC</span>
+                <IconChevronDown
+                  className={
+                    openGroups.host
+                      ? "h-3.5 w-3.5 rotate-180 transition-transform"
+                      : "h-3.5 w-3.5 transition-transform"
+                  }
+                />
+              </button>
+              <p className="mt-1.5 text-[11.5px] leading-snug text-[#8E96AB]">
+                <span className="font-semibold text-purple-300">
+                  hustly buddy
+                </span>
+                : đăng ký &amp; nộp bài trực tiếp trên hustly.space.
+              </p>
+              {openGroups.host && (
+                <div id="facet-host" className="mt-2 space-y-1">
+                  {(
+                    [
+                      ["hosted", "hustly buddy", facetCounts.host.hosted],
+                      ["external", "Nguồn ngoài", facetCounts.host.external],
+                    ] as const
+                  ).map(([val, label, count]) => {
+                    const checked = hostFilters.includes(val);
+                    return (
+                      <label
+                        key={val}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-white/[0.04]"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setHostFilters((prev) =>
+                                toggleArrayItem(prev, val)
+                              )
+                            }
+                            className="h-4 w-4 shrink-0 rounded border-[#3A4052] bg-[#14161A] accent-[#3B82F6]"
+                          />
                           <span
-                            key={tr.id}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE4FF] bg-[#F3F6FF] px-3 py-1 text-[12.5px] font-medium text-[#2A44B5]"
-                          >
-                            <span>{tr.nameVi}</span>
-                            <span className="text-[11.5px] text-[#52596E]">
-                              · {tr.criteriaVi.length} tiêu chí
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="pt-1">
-                    <Link
-                      href="/matching"
-                      onClick={closeModal}
-                      className="btn-cobalt"
-                    >
-                      <span>Lập đội trước tại Ghép đội</span>
-                      <IconArrowRight className="h-4 w-4" />
-                    </Link>
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  {/* Segmented Tab Switcher */}
-                  <div
-                    role="tablist"
-                    aria-label="Thao tác cuộc thi"
-                    className="grid grid-cols-1 gap-1.5 rounded-[10px] border border-[#E4E7F0] bg-[#F4F6FB] p-1 sm:grid-cols-2"
-                  >
-                    <button
-                      id="tab-register"
-                      type="button"
-                      role="tab"
-                      aria-selected={modalTab === "register"}
-                      aria-controls="panel-register"
-                      onClick={() => setModalTab("register")}
-                      className={
-                        modalTab === "register"
-                          ? "inline-flex items-center justify-center gap-2 rounded-[8px] bg-white px-3 py-2 text-[13.5px] font-semibold text-[#3350C8] shadow-[0_1px_3px_rgba(11,15,28,0.08)] ring-1 ring-[#DCE2F2]"
-                          : "inline-flex items-center justify-center gap-2 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[#52596E] transition-colors hover:text-[#0B0F1C]"
-                      }
-                    >
-                      <IconShieldCheck className="h-4 w-4 shrink-0" />
-                      <span>Đăng ký đội (Kiểm tra IP)</span>
-                    </button>
-                    <button
-                      id="tab-submit"
-                      type="button"
-                      role="tab"
-                      aria-selected={modalTab === "submit"}
-                      aria-controls="panel-submit"
-                      onClick={() => setModalTab("submit")}
-                      className={
-                        modalTab === "submit"
-                          ? "inline-flex items-center justify-center gap-2 rounded-[8px] bg-white px-3 py-2 text-[13.5px] font-semibold text-[#3350C8] shadow-[0_1px_3px_rgba(11,15,28,0.08)] ring-1 ring-[#DCE2F2]"
-                          : "inline-flex items-center justify-center gap-2 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[#52596E] transition-colors hover:text-[#0B0F1C]"
-                      }
-                    >
-                      <IconUpload className="h-4 w-4 shrink-0" />
-                      <span>Nộp bài theo Track</span>
-                    </button>
-                  </div>
-
-                  {modalTab === "register" && (
-                    <div
-                      id="panel-register"
-                      role="tabpanel"
-                      aria-labelledby="tab-register"
-                    >
-                      <form
-                        onSubmit={handleRegister}
-                        className="mt-4 space-y-4"
-                      >
-                        <p className="text-[13.5px] leading-[1.6] text-[#52596E]">
-                          Máy chủ kiểm tra tự động theo địa chỉ IP thật, cookie
-                          thiết bị ký số HttpOnly và email chuẩn hóa — không yêu
-                          cầu CCCD hay giấy tờ cá nhân.
-                        </p>
-
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div>
-                            <label
-                              htmlFor="reg-name"
-                              className="block text-[13px] font-medium text-[#3B4256]"
-                            >
-                              Họ tên
-                            </label>
-                            <input
-                              id="reg-name"
-                              type="text"
-                              value={regName}
-                              onChange={(e) => {
-                                setRegName(e.target.value);
-                                if (scenarioId) setScenarioId("");
-                              }}
-                              placeholder="VD: Nguyễn Minh An"
-                              required
-                              className="field-input mt-1"
-                            />
-                          </div>
-                          <div>
-                            <label
-                              htmlFor="reg-team"
-                              className="block text-[13px] font-medium text-[#3B4256]"
-                            >
-                              Tên đội
-                            </label>
-                            <input
-                              id="reg-team"
-                              type="text"
-                              value={regTeam}
-                              onChange={(e) => {
-                                setRegTeam(e.target.value);
-                                if (scenarioId) setScenarioId("");
-                              }}
-                              placeholder="VD: OrbitZero"
-                              required
-                              className="field-input mt-1"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="reg-email"
-                            className="block text-[13px] font-medium text-[#3B4256]"
-                          >
-                            Email đăng ký
-                          </label>
-                          <input
-                            id="reg-email"
-                            type="email"
-                            value={regEmail}
-                            onChange={(e) => {
-                              setRegEmail(e.target.value);
-                              if (scenarioId) setScenarioId("");
-                            }}
-                            placeholder="VD: minhan@gmail.com"
-                            required
-                            className="field-input mt-1"
-                          />
-                        </div>
-
-                        {/* Server Telemetry Status (Real IP by default vs Opt-in Preset) */}
-                        {activeScenario ? (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#C7D2FE] bg-[#F2F5FF] px-3.5 py-2.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="inline-flex items-center gap-1.5 rounded-[5px] bg-[#3350C8] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-white">
-                                <IconServer className="h-3.5 w-3.5" />
-                                <span>Kịch bản thử nghiệm</span>
-                              </span>
-                              <span className="font-mono text-[12px] text-[#1E359B]">
-                                {activeScenario.ipPreview}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={resetToRealIp}
-                              className="shrink-0 rounded-[6px] border border-[#BCC7EB] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#3350C8] transition-colors hover:border-[#3350C8] hover:bg-[#EEF2FF]"
-                            >
-                              Quay về IP thật
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap items-center gap-2 rounded-[9px] border border-[#DCE2F0] bg-[#F8FAFD] px-3.5 py-2.5">
-                            <span className="inline-flex items-center gap-1.5 rounded-[5px] bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[#047857]">
-                              <IconServer className="h-3.5 w-3.5" />
-                              <span>IP &amp; thiết bị thật</span>
-                            </span>
-                            <span className="text-[12.5px] text-[#3B4256]">
-                              Kiểm tra trực tiếp theo IP kết nối hiện tại &amp;
-                              cookie ký số.
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Collapsible Optional Localhost IP Test Presets */}
-                        <div className="rounded-[10px] border border-[#E4E7F0] bg-[#FAFBFD]">
-                          <button
-                            type="button"
-                            aria-expanded={showDemoPresets}
-                            aria-controls="ip-demo-presets"
-                            onClick={() => setShowDemoPresets((prev) => !prev)}
-                            className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-[#3B4256] transition-colors hover:text-[#0B0F1C]"
-                          >
-                            <span className="inline-flex flex-wrap items-center gap-2">
-                              <span>
-                                Kiểm thử kịch bản IP (chỉ hoạt động trên
-                                localhost)
-                              </span>
-                              {activeScenario && (
-                                <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-semibold text-[#3350C8]">
-                                  Đang chọn: {activeScenario.label}
-                                </span>
-                              )}
-                            </span>
-                            <IconChevronDown
-                              className={
-                                showDemoPresets
-                                  ? "h-4 w-4 shrink-0 rotate-180 text-[#52596E] transition-transform"
-                                  : "h-4 w-4 shrink-0 text-[#52596E] transition-transform"
-                              }
-                            />
-                          </button>
-
-                          {showDemoPresets && (
-                            <div
-                              id="ip-demo-presets"
-                              className="border-t border-[#E4E7F0] p-3"
-                            >
-                              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-[12px] text-[#52596E]">
-                                  Tự động chuyển về IP thật nếu bạn tự sửa ô
-                                  nhập.
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={resetToRealIp}
-                                  disabled={!scenarioId}
-                                  className="rounded-[6px] border border-[#D2D7E4] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#0B0F1C] transition-colors hover:border-[#3350C8] hover:text-[#3350C8] disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  Quay về IP thật
-                                </button>
-                              </div>
-
-                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                {IP_TEST_PROFILES.map((p) => {
-                                  const isActive = scenarioId === p.id;
-                                  return (
-                                    <button
-                                      key={p.id}
-                                      type="button"
-                                      aria-pressed={isActive}
-                                      onClick={() => applyProfile(p)}
-                                      className={
-                                        isActive
-                                          ? "flex h-full flex-col justify-between rounded-[10px] border border-[#3350C8] bg-[#F2F5FF] p-3 text-left ring-1 ring-[#3350C8] transition-all"
-                                          : "flex h-full flex-col justify-between rounded-[10px] border border-[#E2E6F0] bg-white p-3 text-left transition-colors hover:border-[#B4C0E8] hover:bg-[#FAFBFD]"
-                                      }
-                                    >
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#0B0F1C]">
-                                          <span
-                                            aria-hidden="true"
-                                            className={`h-2 w-2 shrink-0 rounded-full ${TONE_DOT_CLASS[p.tone]}`}
-                                          />
-                                          <span>{p.label}</span>
-                                        </span>
-                                        <span
-                                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${TONE_BADGE_CLASS[p.tone]}`}
-                                        >
-                                          {p.badgeVi}
-                                        </span>
-                                      </div>
-                                      <p className="mt-1.5 pl-4 text-[12px] text-[#52596E]">
-                                        {p.shortMeta}
-                                      </p>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        <button
-                          type="submit"
-                          disabled={regPending}
-                          className="btn-cobalt w-full py-2.5 disabled:opacity-60"
-                        >
-                          <IconShieldCheck className="h-4 w-4" />
-                          <span>
-                            {regPending
-                              ? "Đang kiểm tra trên máy chủ..."
-                              : "Xác nhận đăng ký đội"}
-                          </span>
-                        </button>
-
-                        {ipResult && (
-                          <div
-                            role={
-                              ipResult.decision === "BLOCKED" ||
-                              ipResult.decision === "INVALID_INPUT"
-                                ? "alert"
-                                : "status"
-                            }
                             className={
-                              ipResult.decision === "BLOCKED" ||
-                              ipResult.decision === "INVALID_INPUT"
-                                ? "rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] p-4 text-[14px] text-[#991B1B]"
-                                : ipResult.decision === "SHARED_WIFI_REVIEW"
-                                  ? "rounded-[10px] border border-[#FDE68A] bg-[#FFFBEB] p-4 text-[14px] text-[#92400E]"
-                                  : "rounded-[10px] border border-[#A7F3D0] bg-[#ECFDF5] p-4 text-[14px] text-[#065F46]"
+                              checked
+                                ? "truncate text-[13.5px] font-medium text-white"
+                                : "truncate text-[13.5px] text-[#C6CCE0]"
                             }
                           >
-                            <div className="flex items-start gap-2.5">
-                              {ipResult.decision === "BLOCKED" ||
-                              ipResult.decision === "INVALID_INPUT" ? (
-                                <IconShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                              ) : ipResult.decision === "SHARED_WIFI_REVIEW" ? (
-                                <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                              ) : (
-                                <IconCheckCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                              )}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2 font-semibold">
-                                  <span>{ipResult.headlineVi}</span>
-                                  {ipResult.attemptsCount &&
-                                    ipResult.attemptsCount > 1 && (
-                                      <span className="rounded-full border border-[#FECACA] bg-white px-2 py-0.5 text-[11.5px] font-semibold tabular-nums text-[#BE123C]">
-                                        ×{ipResult.attemptsCount} lần thử
-                                      </span>
-                                    )}
-                                </div>
-                                <p className="mt-1 text-[13px] leading-[1.55]">
-                                  {ipResult.detailVi}
-                                </p>
-                                {ipResult.effectiveIp && (
-                                  <div className="mt-2 font-mono text-[11.5px] opacity-85">
-                                    {ipResult.effectiveIp}
-                                    {ipResult.effectiveNetwork
-                                      ? ` · ${ipResult.effectiveNetwork}`
-                                      : ""}
-                                    {ipResult.effectiveDeviceLabel
-                                      ? ` · ${ipResult.effectiveDeviceLabel}`
-                                      : ""}
-                                  </div>
-                                )}
-                                <div className="mt-2.5 flex flex-wrap items-center gap-3">
-                                  {(ipResult.decision === "ALLOWED" ||
-                                    ipResult.decision ===
-                                      "SHARED_WIFI_REVIEW") && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setModalTab("submit");
-                                        setSubError(null);
-                                        setSubNeedsRegister(false);
-                                      }}
-                                      className="inline-flex items-center gap-1 rounded-[6px] border border-[#0B0F1C]/20 bg-white/80 px-2.5 py-1 text-[12.5px] font-semibold text-[#0B0F1C] transition-colors hover:bg-white"
-                                    >
-                                      <span>Nộp bài theo Track ngay</span>
-                                      <IconArrowRight className="h-3.5 w-3.5" />
-                                    </button>
-                                  )}
-                                  {ipResult.alertId && (
-                                    <Link
-                                      href="/organizer"
-                                      onClick={closeModal}
-                                      className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#3350C8] underline"
-                                    >
-                                      <span>
-                                        Mở bảng Kiểm soát IP của BTC (
-                                        {ipResult.alertId})
-                                      </span>
-                                      <IconArrowRight className="h-3.5 w-3.5" />
-                                    </Link>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </form>
-                    </div>
-                  )}
-
-                  {modalTab === "submit" && (
-                    <div
-                      id="panel-submit"
-                      role="tabpanel"
-                      aria-labelledby="tab-submit"
-                    >
-                      <form
-                        onSubmit={handleTrackSubmit}
-                        className="mt-4 space-y-4"
-                      >
-                        <fieldset>
-                          <legend className="block text-[13px] font-medium text-[#3B4256]">
-                            Chọn Track chấm bài
-                          </legend>
-                          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            {modalTracks.map((tr) => {
-                              const isSelected = subTrack === tr.id;
-                              return (
-                                <button
-                                  key={tr.id}
-                                  type="button"
-                                  aria-pressed={isSelected}
-                                  onClick={() => setSubTrack(tr.id)}
-                                  className={
-                                    isSelected
-                                      ? "flex h-full flex-col justify-between rounded-[10px] border border-[#3350C8] bg-[#F2F5FF] p-3 text-left ring-1 ring-[#3350C8] transition-all"
-                                      : "flex h-full flex-col justify-between rounded-[10px] border border-[#E2E6F0] bg-white p-3 text-left transition-colors hover:border-[#B4C0E8] hover:bg-[#FAFBFD]"
-                                  }
-                                >
-                                  <div className="flex w-full items-start justify-between gap-2">
-                                    <span
-                                      className={
-                                        isSelected
-                                          ? "text-[13.5px] font-semibold leading-snug text-[#1E359B]"
-                                          : "text-[13.5px] font-medium leading-snug text-[#0B0F1C]"
-                                      }
-                                    >
-                                      {tr.nameVi}
-                                    </span>
-                                    <span
-                                      className={
-                                        isSelected
-                                          ? "shrink-0 rounded-full bg-[#3350C8] px-2 py-0.5 text-[11px] font-semibold text-white"
-                                          : "shrink-0 rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-[#52596E]"
-                                      }
-                                    >
-                                      {tr.criteriaVi.length} tiêu chí
-                                    </span>
-                                  </div>
-                                  <p
-                                    className={
-                                      isSelected
-                                        ? "mt-1.5 line-clamp-2 text-[12px] leading-[1.45] text-[#2B3A75]"
-                                        : "mt-1.5 line-clamp-2 text-[12px] leading-[1.45] text-[#52596E]"
-                                    }
-                                  >
-                                    {tr.descriptionVi}
-                                  </p>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </fieldset>
-
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div>
-                            <label
-                              htmlFor="sub-team"
-                              className="block text-[13px] font-medium text-[#3B4256]"
-                            >
-                              Tên đội
-                            </label>
-                            <input
-                              id="sub-team"
-                              type="text"
-                              value={subTeam}
-                              onChange={(e) => {
-                                setSubTeam(e.target.value);
-                                if (subError) setSubError(null);
-                                if (subNeedsRegister) setSubNeedsRegister(false);
-                              }}
-                              required
-                              className="field-input mt-1"
-                            />
-                          </div>
-                          <div>
-                            <label
-                              htmlFor="sub-uni"
-                              className="block text-[13px] font-medium text-[#3B4256]"
-                            >
-                              Trường của đội
-                            </label>
-                            <select
-                              id="sub-uni"
-                              value={subUni}
-                              onChange={(e) => setSubUni(e.target.value)}
-                              className="field-input mt-1"
-                            >
-                              {UNIVERSITIES_LIST.map((u) => (
-                                <option key={u} value={u}>
-                                  {u}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="sub-title"
-                            className="block text-[13px] font-medium text-[#3B4256]"
-                          >
-                            Tên dự án
-                          </label>
-                          <input
-                            id="sub-title"
-                            type="text"
-                            value={subTitle}
-                            onChange={(e) => {
-                              setSubTitle(e.target.value);
-                              if (subError) setSubError(null);
-                            }}
-                            required
-                            placeholder="VD: StudyFlow — Lịch ôn thi nhóm"
-                            className="field-input mt-1"
-                          />
-                        </div>
-
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div>
-                            <label
-                              htmlFor="sub-deck"
-                              className="block text-[13px] font-medium text-[#3B4256]"
-                            >
-                              Link Pitch Deck (≤ 10 slide)
-                            </label>
-                            <input
-                              id="sub-deck"
-                              type="url"
-                              value={subDeck}
-                              onChange={(e) => setSubDeck(e.target.value)}
-                              required
-                              className="field-input mt-1 text-[13px]"
-                            />
-                          </div>
-                          <div>
-                            <label
-                              htmlFor="sub-demo"
-                              className="block text-[13px] font-medium text-[#3B4256]"
-                            >
-                              Link Demo / Repo
-                            </label>
-                            <input
-                              id="sub-demo"
-                              type="url"
-                              value={subDemo}
-                              onChange={(e) => setSubDemo(e.target.value)}
-                              required
-                              className="field-input mt-1 text-[13px]"
-                            />
-                          </div>
-                        </div>
-
-                        {subError && (
-                          <div
-                            role="alert"
-                            className="flex items-start gap-2.5 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-[13.5px] text-[#991B1B]"
-                          >
-                            <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <p className="font-medium leading-[1.55]">
-                                {subError}
-                              </p>
-                              {subNeedsRegister && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setModalTab("register");
-                                    setRegTeam(subTeam.trim());
-                                    setScenarioId("");
-                                    setIpResult(null);
-                                    setSubError(null);
-                                    setSubNeedsRegister(false);
-                                  }}
-                                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-[7px] border border-[#FCA5A5] bg-white px-3 py-1.5 text-[12.5px] font-semibold text-[#991B1B] transition-colors hover:border-[#3350C8] hover:text-[#3350C8]"
-                                >
-                                  <span>Chuyển sang tab Đăng ký đội →</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        <button
-                          type="submit"
-                          disabled={subPending}
-                          className="btn-cobalt w-full py-2.5 disabled:opacity-60"
-                        >
-                          <IconUpload className="h-4 w-4" />
-                          <span>
-                            {subPending
-                              ? "Đang phân công giám khảo..."
-                              : `Nộp bài vào Track ${TRACK_MAP[subTrack].shortLabel}`}
+                            {label}
                           </span>
-                        </button>
-
-                        {/* Visual Receipt Card with Assigned Judge Badges */}
-                        {subReceipt && (
-                          <div
-                            role="status"
-                            className="overflow-hidden rounded-[12px] border border-[#A7F3D0] bg-white shadow-[0_10px_26px_-14px_rgba(5,150,105,0.28)]"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D1FAE5] bg-[#ECFDF5] px-4 py-3">
-                              <div className="flex items-center gap-2 text-[14px] font-semibold text-[#065F46]">
-                                <IconCheckCircle className="h-4 w-4 shrink-0 text-[#059669]" />
-                                <span>
-                                  Đã nhận bài {subReceipt.submission.id}
-                                </span>
-                              </div>
-                              <span className="rounded-full border border-[#DCE4FF] bg-white px-2.5 py-0.5 text-[12px] font-semibold text-[#2A44B5]">
-                                Track{" "}
-                                {
-                                  TRACK_MAP[subReceipt.submission.trackId]
-                                    .shortLabel
-                                }
-                              </span>
-                            </div>
-
-                            <div className="space-y-3 p-4">
-                              <div className="text-[13.5px] text-[#3B4256]">
-                                <strong className="font-semibold text-[#0B0F1C]">
-                                  {subReceipt.submission.projectTitle}
-                                </strong>{" "}
-                                · Đội {subReceipt.submission.teamName}
-                              </div>
-
-                              <div>
-                                <span className="block text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[#52596E]">
-                                  Giám khảo được phân công tự động
-                                </span>
-                                {subReceipt.assignedJudges.length > 0 ? (
-                                  <div className="mt-2 flex flex-wrap gap-2">
-                                    {subReceipt.assignedJudges.map((judge) => (
-                                      <div
-                                        key={judge.id}
-                                        className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F4] bg-[#F8FAFD] py-1 pl-1.5 pr-3"
-                                      >
-                                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#3350C8] text-[10.5px] font-semibold text-white">
-                                          {getInitials(judge.name)}
-                                        </span>
-                                        <div className="leading-tight">
-                                          <span className="block text-[12.5px] font-semibold text-[#0B0F1C]">
-                                            {judge.name}
-                                          </span>
-                                          <span className="block text-[11px] text-[#52596E]">
-                                            {judge.organization}
-                                          </span>
-                                        </div>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <p className="mt-1 text-[13px] font-medium text-[#52596E]">
-                                    Chưa có giám khảo trống
-                                  </p>
-                                )}
-                              </div>
-
-                              {subReceipt.submission.coiAvoidedNames.length >
-                                0 && (
-                                <div className="flex items-start gap-2 rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[12.5px] text-[#3B4256]">
-                                  <IconShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#059669]" />
-                                  <span>
-                                    Đã né COI:{" "}
-                                    <strong className="font-semibold text-[#0B0F1C]">
-                                      {subReceipt.submission.coiAvoidedNames.join(
-                                        ", "
-                                      )}
-                                    </strong>
-                                  </span>
-                                </div>
-                              )}
-
-                              <div className="border-t border-[#ECEEF5] pt-2.5">
-                                <Link
-                                  href="/organizer"
-                                  onClick={closeModal}
-                                  className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#3350C8] underline"
-                                >
-                                  <span>Xem bảng chia bài của BTC</span>
-                                  <IconArrowRight className="h-3.5 w-3.5" />
-                                </Link>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </form>
-                    </div>
-                  )}
+                        </span>
+                        <span
+                          className={
+                            checked
+                              ? "shrink-0 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#0B0F1C]"
+                              : "shrink-0 rounded-full bg-[#252935] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#9BA3B8]"
+                          }
+                        >
+                          {count}
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
               )}
             </div>
+
+            {/* Facet 2: TRẠNG THÁI (all 4 statuses including Đã kết thúc) */}
+            <div className="mt-3.5 border-t border-[#262A36] pt-3.5">
+              <button
+                type="button"
+                aria-expanded={openGroups.status}
+                aria-controls="facet-status"
+                onClick={() => toggleGroup("status")}
+                className="flex w-full items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#8E96AB] transition-colors hover:text-white"
+              >
+                <span>TRẠNG THÁI</span>
+                <IconChevronDown
+                  className={
+                    openGroups.status
+                      ? "h-3.5 w-3.5 rotate-180 transition-transform"
+                      : "h-3.5 w-3.5 transition-transform"
+                  }
+                />
+              </button>
+              {openGroups.status && (
+                <div id="facet-status" className="mt-2.5 space-y-1">
+                  {(
+                    [
+                      ["open", "Đang mở", facetCounts.status.open],
+                      ["ongoing", "Đang diễn ra", facetCounts.status.ongoing],
+                      ["upcoming", "Sắp diễn ra", facetCounts.status.upcoming],
+                      ["ended", "Đã kết thúc", facetCounts.status.ended],
+                    ] as const
+                  ).map(([val, label, count]) => {
+                    const checked = statusFilters.includes(val);
+                    return (
+                      <label
+                        key={val}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-white/[0.04]"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setStatusFilters((prev) =>
+                                toggleArrayItem(prev, val)
+                              )
+                            }
+                            className="h-4 w-4 shrink-0 rounded border-[#3A4052] bg-[#14161A] accent-[#3B82F6]"
+                          />
+                          <span
+                            className={
+                              checked
+                                ? "truncate text-[13.5px] font-medium text-white"
+                                : "truncate text-[13.5px] text-[#C6CCE0]"
+                            }
+                          >
+                            {label}
+                          </span>
+                        </span>
+                        <span
+                          className={
+                            checked
+                              ? "shrink-0 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#0B0F1C]"
+                              : "shrink-0 rounded-full bg-[#252935] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#9BA3B8]"
+                          }
+                        >
+                          {count}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Facet 3: LOẠI CUỘC THI */}
+            <div className="mt-3.5 border-t border-[#262A36] pt-3.5">
+              <button
+                type="button"
+                aria-expanded={openGroups.type}
+                aria-controls="facet-type"
+                onClick={() => toggleGroup("type")}
+                className="flex w-full items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#8E96AB] transition-colors hover:text-white"
+              >
+                <span>LOẠI CUỘC THI</span>
+                <IconChevronDown
+                  className={
+                    openGroups.type
+                      ? "h-3.5 w-3.5 rotate-180 transition-transform"
+                      : "h-3.5 w-3.5 transition-transform"
+                  }
+                />
+              </button>
+              {openGroups.type && (
+                <div id="facet-type" className="mt-2.5 space-y-1">
+                  {(
+                    [
+                      ["hackathon", "Hackathon", facetCounts.type.hackathon],
+                      ["case", "Thi giải tình huống", facetCounts.type.case],
+                      ["pitch", "Pitch / Khởi nghiệp", facetCounts.type.pitch],
+                      [
+                        "research",
+                        "Nghiên cứu / Bài viết",
+                        facetCounts.type.research,
+                      ],
+                    ] as const
+                  ).map(([val, label, count]) => {
+                    const checked = typeFilters.includes(val);
+                    return (
+                      <label
+                        key={val}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-white/[0.04]"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setTypeFilters((prev) =>
+                                toggleArrayItem(prev, val)
+                              )
+                            }
+                            className="h-4 w-4 shrink-0 rounded border-[#3A4052] bg-[#14161A] accent-[#3B82F6]"
+                          />
+                          <span
+                            className={
+                              checked
+                                ? "truncate text-[13.5px] font-medium text-white"
+                                : "truncate text-[13.5px] text-[#C6CCE0]"
+                            }
+                          >
+                            {label}
+                          </span>
+                        </span>
+                        <span
+                          className={
+                            checked
+                              ? "shrink-0 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#0B0F1C]"
+                              : "shrink-0 rounded-full bg-[#252935] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#9BA3B8]"
+                          }
+                        >
+                          {count}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Facet 4: TRACK CHẤM BÀI */}
+            <div className="mt-3.5 border-t border-[#262A36] pt-3.5">
+              <button
+                type="button"
+                aria-expanded={openGroups.track}
+                aria-controls="facet-track"
+                onClick={() => toggleGroup("track")}
+                className="flex w-full items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#8E96AB] transition-colors hover:text-white"
+              >
+                <span>TRACK CHẤM BÀI</span>
+                <IconChevronDown
+                  className={
+                    openGroups.track
+                      ? "h-3.5 w-3.5 rotate-180 transition-transform"
+                      : "h-3.5 w-3.5 transition-transform"
+                  }
+                />
+              </button>
+              {openGroups.track && (
+                <div id="facet-track" className="mt-2.5 space-y-1">
+                  {HACK_TRACKS.map((tr) => {
+                    const checked = trackFilters.includes(tr.id);
+                    const count = facetCounts.track[tr.id];
+                    return (
+                      <label
+                        key={tr.id}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-white/[0.04]"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setTrackFilters((prev) =>
+                                toggleArrayItem(prev, tr.id)
+                              )
+                            }
+                            className="h-4 w-4 shrink-0 rounded border-[#3A4052] bg-[#14161A] accent-[#3B82F6]"
+                          />
+                          <span
+                            className={
+                              checked
+                                ? "truncate text-[13.5px] font-medium text-white"
+                                : "truncate text-[13.5px] text-[#C6CCE0]"
+                            }
+                          >
+                            {tr.shortLabel}
+                          </span>
+                        </span>
+                        <span
+                          className={
+                            checked
+                              ? "shrink-0 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#0B0F1C]"
+                              : "shrink-0 rounded-full bg-[#252935] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#9BA3B8]"
+                          }
+                        >
+                          {count}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </aside>
+
+          {/* CENTER COLUMN: Suggestion Bar + Feed */}
+          <div className="min-w-0 space-y-4">
+            {/* Quick Competition Suggestion Bar (Wired to POST /api/suggestions) */}
+            <div className="rounded-2xl border border-[#2A2E3A] bg-[#1B1E26] p-4">
+              <div className="flex flex-col gap-3.5 xl:flex-row xl:items-center">
+                <div className="flex shrink-0 items-center gap-3.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#F43F5E] to-[#FB923C] text-white">
+                    <IconSearch className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[14.5px] font-semibold leading-snug text-white">
+                      Không thấy cuộc thi bạn quan tâm?
+                    </div>
+                    <div className="mt-0.5 text-[12.5px] text-[#9BA3B8]">
+                      Gửi link cho chúng tôi — sẽ thêm trong 24h
+                    </div>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={handleSuggestSubmit}
+                  className="flex flex-1 items-center gap-2 rounded-full border border-[#2D3240] bg-[#12141A] p-1 pl-4 transition-colors focus-within:border-[#6C86FF] focus-within:ring-2 focus-within:ring-[#6C86FF]/25"
+                >
+                  <label htmlFor="suggest-competition" className="sr-only">
+                    Dán link hoặc tên cuộc thi
+                  </label>
+                  <input
+                    id="suggest-competition"
+                    type="text"
+                    value={suggestInput}
+                    onChange={(e) => {
+                      setSuggestInput(e.target.value);
+                      if (suggestNotice) setSuggestNotice(null);
+                      if (suggestError) setSuggestError(null);
+                    }}
+                    disabled={suggestPending}
+                    placeholder="Dán link hoặc tên cuộc thi"
+                    className="min-w-0 flex-1 bg-transparent py-1.5 text-[13.5px] text-white placeholder-[#8B93A7] focus:outline-none disabled:opacity-60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={suggestPending}
+                    className="shrink-0 rounded-full bg-white px-4 py-1.5 text-[13px] font-semibold text-[#0B0F1C] transition-colors hover:bg-[#EEF1FF] disabled:opacity-60"
+                  >
+                    {suggestPending ? "Đang gửi..." : "Gửi"}
+                  </button>
+                </form>
+              </div>
+
+              {suggestError && (
+                <div
+                  role="alert"
+                  className="mt-3 flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-[12.5px] text-rose-200"
+                >
+                  <IconAlertTriangle className="h-4 w-4 shrink-0 text-rose-300" />
+                  <span>{suggestError}</span>
+                </div>
+              )}
+
+              {suggestNotice && (
+                <div
+                  role="status"
+                  className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-[12.5px] text-emerald-300"
+                >
+                  <IconCheckCircle className="h-4 w-4 shrink-0" />
+                  <span>{suggestNotice}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Result Count Header + hustly buddy Legend + Matching Shortcut */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[13px] text-[#9BA3B8]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p>
+                  {filtered.length > 0 ? (
+                    <>
+                      Hiển thị{" "}
+                      <strong className="font-semibold tabular-nums text-white">
+                        1–{filtered.length}
+                      </strong>{" "}
+                      trong số {competitions.length} cuộc thi
+                    </>
+                  ) : (
+                    <>
+                      Hiển thị{" "}
+                      <strong className="font-semibold tabular-nums text-white">
+                        0
+                      </strong>{" "}
+                      trong số {competitions.length} cuộc thi
+                    </>
+                  )}
+                </p>
+                <span className="inline-flex items-center gap-1.5 text-[12px] text-[#8E96AB] lg:hidden">
+                  <span className="font-semibold text-purple-300">
+                    • hustly buddy
+                  </span>
+                  <span>= đăng ký &amp; nộp bài trực tiếp</span>
+                </span>
+              </div>
+
+              <Link
+                href="/matching"
+                className="inline-flex items-center gap-1.5 font-medium text-[#93B4FF] transition-colors hover:text-white"
+              >
+                <IconUsers className="h-3.5 w-3.5" />
+                <span>AI Tìm đồng đội</span>
+                <IconArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            {/* Empty State or Horizontal Feed Cards */}
+            {catalogUnavailable ? (
+              <div className="rounded-2xl border border-amber-400/25 bg-[#1B1E26] px-6 py-10 text-center">
+                <p className="text-[17px] font-semibold text-white">
+                  Danh mục cuộc thi đang tạm thời không khả dụng
+                </p>
+                <p className="mt-2 text-sm text-[#9BA3B8]">
+                  Dữ liệu chưa được tải từ máy chủ. Vui lòng thử lại sau.
+                </p>
+                <button
+                  className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-semibold text-[#0B0F1C]"
+                  onClick={() => window.location.reload()}
+                  type="button"
+                >
+                  Tải lại
+                </button>
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-[#2A2E3A] bg-[#1B1E26] px-6 py-14 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[#32384A] bg-[#14161A] text-[#9BA3B8]">
+                  <IconSearch className="h-5 w-5" />
+                </div>
+                <p className="mt-4 text-[17px] font-semibold text-white">
+                  Không tìm thấy cuộc thi phù hợp
+                </p>
+                <p className="mt-1.5 max-w-md text-[14px] text-[#9BA3B8]">
+                  Thử từ khoá khác hoặc xoá bộ lọc đang chọn để xem toàn bộ{" "}
+                  {competitions.length} cuộc thi hiện có.
+                </p>
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-[13.5px] font-semibold text-[#0B0F1C] transition-colors hover:bg-[#EEF1FF]"
+                >
+                  <IconX className="h-4 w-4" />
+                  <span>Xoá tất cả bộ lọc</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filtered.map((comp) => {
+                  const isHosted = comp.hostMode === "hosted";
+                  const isEnded = comp.status === "ended";
+                  const isHostedActive =
+                    isHosted &&
+                    (comp.status === "open" || comp.status === "ongoing");
+                  const daysLeft = daysLeftByCompId[comp.id] ?? 0;
+                  const countdownLong = formatCountdownLabel(daysLeft, "long");
+                  const openTeamsCount = recruitingTeamCounts[comp.id] ?? 0;
+                  const chatCount = chatCounts[comp.id] ?? 0;
+                  const communityParts: string[] = [];
+                  if (!isEnded && openTeamsCount > 0) {
+                    communityParts.push(`${openTeamsCount} đội đang tuyển`);
+                  }
+                  if (chatCount > 0) {
+                    communityParts.push(
+                      isEnded
+                        ? `${chatCount} tin lưu trữ`
+                        : `${chatCount} tin chat tổng`
+                    );
+                  }
+                  const communityMetaLabel =
+                    communityParts.length > 0
+                      ? communityParts.join(" · ")
+                      : isEnded
+                        ? "Lưu trữ thảo luận"
+                        : "Mở chat tổng";
+
+                  const visibleTracks = comp.tracks?.slice(0, 2) ?? [];
+                  const extraTracksCount = Math.max(
+                    0,
+                    (comp.tracks?.length ?? 0) - visibleTracks.length
+                  );
+                  const detailHref = `/competitions/${comp.slug}`;
+
+                  return (
+                    <article
+                      key={comp.id}
+                      className={
+                        isEnded
+                          ? "flex flex-col gap-3 rounded-2xl border border-[#242834] bg-[#171920] p-4 opacity-90 transition-colors hover:border-[#3A4154] sm:p-5"
+                          : "flex flex-col gap-3 rounded-2xl border border-[#2A2E3A] bg-[#1B1E26] p-4 transition-colors hover:border-[#47516B] sm:p-5"
+                      }
+                    >
+                      {/* Top Section: Square Poster + Title/Badges/Organizer/Meta */}
+                      <div className="flex flex-row items-start gap-3.5 sm:gap-4">
+                        {/* Clickable Square Poster Cover */}
+                        <Link
+                          href={detailHref}
+                          aria-label={`Xem trang cuộc thi ${comp.title}`}
+                          className="shrink-0 rounded-xl"
+                        >
+                          <CompetitionPoster
+                            comp={comp}
+                            size="card"
+                            idPrefix="feed"
+                          />
+                        </Link>
+
+                        {/* Right Header Content */}
+                        <div className="flex min-w-0 flex-1 flex-col gap-2">
+                          {/* Row 1: Title + Status & Host Mode Badges */}
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <h2 className="min-w-0 flex-1 text-[16.5px] font-semibold leading-snug text-white sm:text-[18px]">
+                              <Link
+                                href={detailHref}
+                                className="transition-colors hover:text-[#93B4FF]"
+                              >
+                                {comp.title}
+                              </Link>
+                            </h2>
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              {renderStatusBadge(comp.status)}
+                              <span
+                                className={
+                                  isHosted
+                                    ? "inline-flex shrink-0 items-center gap-1 rounded-full border border-purple-400/35 bg-purple-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-purple-200"
+                                    : "shrink-0 rounded-full bg-[#252935] px-2.5 py-0.5 text-[11px] font-medium text-[#A8B0C4]"
+                                }
+                              >
+                                {isHosted ? "• hustly buddy" : "Nguồn ngoài"}
+                              </span>
+                              {comp.isDemo && (
+                                <span className="shrink-0 rounded-full border border-amber-300/30 bg-amber-300/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                                  Mô phỏng
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Row 2: Organizer */}
+                          <div className="text-[13px] text-[#9BA3B8]">
+                            {comp.organizer}
+                          </div>
+
+                          {/* Row 3: Dynamic Countdown (or Ended Archive) + Community Live Counts + Meta */}
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#9BA3B8]">
+                            {isEnded ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3C4357] bg-[#232733] px-2.5 py-0.5 text-xs font-medium text-[#B8C0D4]">
+                                <span
+                                  aria-hidden="true"
+                                  className="h-1.5 w-1.5 rounded-full bg-[#8E96AB]"
+                                />
+                                <span>Đã kết thúc · Lưu trữ</span>
+                              </span>
+                            ) : (
+                              <span
+                                className={
+                                  daysLeft < 0
+                                    ? "inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/15 px-2.5 py-0.5 text-xs font-medium text-rose-300"
+                                    : daysLeft === 0
+                                      ? "inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300"
+                                      : "inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300"
+                                }
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={
+                                    daysLeft < 0
+                                      ? "h-1.5 w-1.5 rounded-full bg-rose-400"
+                                      : daysLeft === 0
+                                        ? "h-1.5 w-1.5 rounded-full bg-amber-400"
+                                        : "h-1.5 w-1.5 rounded-full bg-emerald-400"
+                                  }
+                                />
+                                <span>{countdownLong}</span>
+                              </span>
+                            )}
+
+                            <span
+                              className={
+                                isEnded
+                                  ? "inline-flex items-center gap-1.5 rounded-full border border-[#32384A] bg-[#202430] px-2.5 py-0.5 text-xs font-medium text-[#9BA3B8]"
+                                  : "inline-flex items-center gap-1.5 rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-[#C7D2FE]"
+                              }
+                            >
+                              <IconMessageSquare
+                                className={
+                                  isEnded
+                                    ? "h-3 w-3 shrink-0 text-[#8E96AB]"
+                                    : "h-3 w-3 shrink-0 text-[#93B4FF]"
+                                }
+                              />
+                              <span>{communityMetaLabel}</span>
+                            </span>
+
+                            <span className="inline-flex items-center gap-1">
+                              <IconMapPin className="h-3.5 w-3.5 shrink-0 text-[#7E879D]" />
+                              <span>{comp.location}</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <IconCalendar className="h-3.5 w-3.5 shrink-0 text-[#7E879D]" />
+                              <span>{comp.timeline}</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <IconUsers className="h-3.5 w-3.5 shrink-0 text-[#7E879D]" />
+                              <span>{comp.participantsCount} thí sinh</span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Bottom Row: Tags + Clean Link Actions */}
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#262A36] pt-3 sm:border-t-0 sm:pl-[134px] sm:pt-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-[#252935] px-3 py-1 text-xs font-medium text-[#D1D6E4]">
+                            {TYPE_LABELS[comp.type]}
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#252935] px-3 py-1 text-xs font-medium text-[#FDE68A]">
+                            <IconTrophy className="h-3 w-3 shrink-0 text-[#FBBF24]" />
+                            <span>{comp.prizePool}</span>
+                          </span>
+                          {isHosted &&
+                            visibleTracks.map((tr) => (
+                              <span
+                                key={tr.id}
+                                className="rounded-full bg-[#252935] px-2.5 py-1 text-xs text-[#C6CCE0]"
+                              >
+                                {tr.shortLabel}
+                              </span>
+                            ))}
+                          {isHosted && extraTracksCount > 0 && (
+                            <span className="rounded-full bg-[#252935] px-2.5 py-1 text-xs text-[#9BA3B8]">
+                              +{extraTracksCount} Track
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+                          {isEnded ? (
+                            <Link
+                              href={detailHref}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-[#3C4357] bg-[#222633] px-4 py-1.5 text-[12.5px] font-semibold text-[#D1D6E4] transition-colors hover:border-[#6C86FF] hover:text-white"
+                            >
+                              <span>Xem lưu trữ cuộc thi</span>
+                              <IconArrowRight className="h-3.5 w-3.5" />
+                            </Link>
+                          ) : (
+                            <>
+                              <Link
+                                href={detailHref}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-[#3A4154] bg-transparent px-3.5 py-1.5 text-[12.5px] font-semibold text-[#E2E8F8] transition-colors hover:border-white/70 hover:bg-white/[0.06] hover:text-white"
+                              >
+                                <span>Xem cuộc thi</span>
+                                <IconArrowRight className="h-3.5 w-3.5" />
+                              </Link>
+
+                              <Link
+                                href={`${detailHref}?tab=community`}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/40 bg-indigo-500/15 px-3.5 py-1.5 text-[12.5px] font-semibold text-[#DCE2F7] transition-colors hover:border-[#6C86FF] hover:bg-indigo-500/25 hover:text-white"
+                              >
+                                <IconMessageSquare className="h-3.5 w-3.5 text-[#93B4FF]" />
+                                <span>Chat tổng &amp; Tìm đội</span>
+                              </Link>
+
+                              {isHostedActive && (
+                                <Link
+                                  href={`${detailHref}?tab=register`}
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-[12.5px] font-semibold text-[#0B0F1C] transition-colors hover:bg-[#EEF1FF]"
+                                >
+                                  <IconShieldCheck className="h-3.5 w-3.5" />
+                                  <span>Đăng ký / Nộp bài</span>
+                                </Link>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </div>
+
+          {/* RIGHT SIDEBAR: Đang thịnh hành & Hạn nộp sắp tới */}
+          <aside aria-label="Nổi bật và hạn nộp sắp tới" className="space-y-5">
+            {/* Card 1: Đang thịnh hành (active prioritized first) */}
+            <section className="rounded-2xl border border-[#2A2E3A] bg-[#1B1E26] p-4">
+              <div className="mb-3 flex items-center gap-2">
+                <IconFlame className="h-4 w-4 text-[#FB923C]" />
+                <h2 className="text-[15.5px] font-semibold text-white">
+                  Đang thịnh hành
+                </h2>
+              </div>
+
+              <div className="space-y-1.5">
+                {visibleTrendingCompetitions.map((comp) => {
+                  const popMeta = COMPETITION_POPULARITY_META[comp.id] ?? {
+                    viewsLabel: "2.1K lượt xem",
+                    teamingCount: 2,
+                  };
+                  const isEnded = comp.status === "ended";
+                  return (
+                    <Link
+                      key={comp.id}
+                      href={`/competitions/${comp.slug}`}
+                      className="group flex w-full items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/[0.05]"
+                    >
+                      <CompetitionPoster
+                        comp={comp}
+                        size="thumb"
+                        idPrefix="trend"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13.5px] font-semibold text-white transition-colors group-hover:text-[#93B4FF]">
+                          {comp.title}
+                        </div>
+                        <div className="mt-0.5 truncate text-[12px] text-[#9BA3B8]">
+                          {isEnded
+                            ? `${popMeta.viewsLabel} · Đã kết thúc`
+                            : `${popMeta.viewsLabel} · ${popMeta.teamingCount} đang ghép đội`}
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+
+              {allTrendingCompetitions.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllTrending((prev) => !prev)}
+                  className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#2D3240] bg-[#14161A] py-2 text-[12.5px] font-medium text-[#C6CCE0] transition-colors hover:border-[#6C86FF] hover:text-white"
+                >
+                  <span>
+                    {showAllTrending
+                      ? "Thu gọn"
+                      : `Xem tất cả (${allTrendingCompetitions.length})`}
+                  </span>
+                  <IconChevronDown
+                    className={
+                      showAllTrending
+                        ? "h-3.5 w-3.5 rotate-180 transition-transform"
+                        : "h-3.5 w-3.5 transition-transform"
+                    }
+                  />
+                </button>
+              )}
+            </section>
+
+            {/* Card 2: Hạn nộp sắp tới (ONLY active non-ended competitions) */}
+            <section className="rounded-2xl border border-[#2A2E3A] bg-[#1B1E26] p-4">
+              <div className="mb-3 flex items-center gap-2">
+                <IconClock className="h-4 w-4 text-[#FBBF24]" />
+                <h2 className="text-[15.5px] font-semibold text-white">
+                  Hạn nộp sắp tới
+                </h2>
+              </div>
+
+              <div className="space-y-2">
+                {upcomingDeadlineCompetitions.map((comp) => {
+                  const daysLeft = daysLeftByCompId[comp.id] ?? 0;
+                  const countdownShort = formatCountdownLabel(
+                    daysLeft,
+                    "short"
+                  );
+                  return (
+                    <Link
+                      key={comp.id}
+                      href={`/competitions/${comp.slug}`}
+                      className="group flex w-full items-start gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/[0.05]"
+                    >
+                      <CompetitionPoster
+                        comp={comp}
+                        size="thumb"
+                        idPrefix="soon"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13.5px] font-semibold text-white transition-colors group-hover:text-[#93B4FF]">
+                          {comp.title}
+                        </div>
+                        <div className="mt-0.5 text-[12px] text-[#9BA3B8]">
+                          Đóng vào {comp.deadline}
+                        </div>
+                        <span
+                          className={
+                            daysLeft < 0
+                              ? "mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300"
+                              : "mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300"
+                          }
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={
+                              daysLeft < 0
+                                ? "h-1.5 w-1.5 rounded-full bg-rose-400"
+                                : "h-1.5 w-1.5 rounded-full bg-amber-400"
+                            }
+                          />
+                          <span>{countdownShort}</span>
+                        </span>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </section>
+          </aside>
         </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { normalizeCanonicalEmail } from "@/lib/anti-clone";
 import { getParticipantSession, isOrganizerRequest } from "@/lib/server-auth";
 import { withDbWrite } from "@/lib/server-db";
+import { verifyParticipantSessionIdentity } from "@/lib/participant-identity";
 
 export async function POST(req: NextRequest) {
   const isOrg = isOrganizerRequest(req);
@@ -10,10 +11,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Vui lòng đăng nhập phiên trưởng nhóm (hoặc BTC) trước khi mời thành viên vào đội.",
+          "Vui lòng đăng nhập phiên đội (trưởng nhóm hoặc Ban tổ chức) trước khi mời thành viên vào đội.",
       },
       { status: 401 }
     );
+  }
+  if (!isOrg && participant) {
+    const identityCheck = await verifyParticipantSessionIdentity(
+      participant.userId
+    );
+    if (!identityCheck.valid) {
+      return NextResponse.json(
+        { error: identityCheck.error },
+        { status: identityCheck.status }
+      );
+    }
   }
 
   let body: { teamId?: string; candidateId?: string };
@@ -34,7 +46,7 @@ export async function POST(req: NextRequest) {
   if (!isOrg && participant && participant.teamId !== teamId) {
     return NextResponse.json(
       {
-        error: `Phiên hiện tại thuộc đội ${participant.teamName}. Vui lòng đăng nhập đúng trưởng nhóm của đội này để mời thành viên.`,
+        error: `Phiên hiện tại thuộc đội ${participant.teamName}. Vui lòng đăng nhập phiên đội của đội này để mời thành viên.`,
       },
       { status: 403 }
     );
@@ -57,7 +69,7 @@ export async function POST(req: NextRequest) {
         return {
           status: 403,
           error:
-            "Phiên đăng ký của đội đã bị BTC thu hồi — không thể mời thành viên.",
+            "Phiên đăng ký của đội đã bị Ban tổ chức thu hồi — không thể mời thành viên.",
         };
       }
     }
@@ -70,19 +82,76 @@ export async function POST(req: NextRequest) {
     if (team.members.length >= team.maxSize) {
       return { status: 409, error: "Đội đã đủ số lượng thành viên tối đa." };
     }
-    if (team.members.some((m) => m.id === cand.id)) {
+    const candidateAuthUserId = db.candidateAuthUserIds[cand.id];
+    if (process.env.NODE_ENV === "production" && !candidateAuthUserId) {
+      return {
+        status: 403,
+        error:
+          "Chỉ có thể mời hồ sơ đã xác minh tài khoản Hustly. Ứng viên cần đăng nhập và xác minh email trước.",
+      };
+    }
+    const normalizedCandName = cand.name.trim().toLowerCase();
+    const matchesCandidate = (m: {
+      id: string;
+      name: string;
+      universityId: string;
+    }) =>
+      m.id === cand.id ||
+      (m.name.trim().toLowerCase() === normalizedCandName &&
+        m.universityId === cand.universityId);
+
+    if (team.members.some(matchesCandidate)) {
       return { status: 409, error: "Ứng viên đã thuộc đội này." };
     }
 
     // Enforce single-team exclusivity across teams
     const existingOther = db.teams.find(
       (other) =>
-        other.id !== team.id && other.members.some((m) => m.id === cand.id)
+        other.id !== team.id &&
+        other.competitionId === team.competitionId &&
+        other.members.some(
+          (member) =>
+            matchesCandidate(member) ||
+            (candidateAuthUserId &&
+              db.candidateAuthUserIds[member.id] === candidateAuthUserId)
+        )
     );
     if (existingOther) {
       return {
         status: 409,
         error: `${cand.name} hiện đã tham gia đội ${existingOther.name}.`,
+      };
+    }
+    const existingTeamByAuthUser = candidateAuthUserId
+      ? db.teams.find(
+          (other) =>
+            other.competitionId === team.competitionId &&
+            other.members.some(
+              (member) =>
+                db.candidateAuthUserIds[member.id] === candidateAuthUserId
+            )
+        )
+      : undefined;
+    if (existingTeamByAuthUser) {
+      return {
+        status: 409,
+        error: `Ứng viên này đã tham gia đội ${existingTeamByAuthUser.name} trong cùng cuộc thi.`,
+      };
+    }
+    const activeSessionByAuthUser = candidateAuthUserId
+      ? db.ipRecords.find(
+          (record) =>
+            !record.revoked &&
+            record.authUserId === candidateAuthUserId &&
+            Boolean(record.activeTeamByCompetition[team.competitionId])
+        )
+      : undefined;
+    if (activeSessionByAuthUser) {
+      const activeTeam =
+        activeSessionByAuthUser.activeTeamByCompetition[team.competitionId];
+      return {
+        status: 409,
+        error: `Ứng viên này đã tham gia đội ${activeTeam?.teamName ?? "khác"} trong cùng cuộc thi.`,
       };
     }
 

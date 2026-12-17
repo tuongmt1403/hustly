@@ -6,13 +6,12 @@ import {
   resolveCanonicalTeamId,
 } from "@/lib/anti-clone";
 import { assignJudgesForSubmission } from "@/lib/judge-balancer";
-import { INITIAL_COMPETITIONS } from "@/lib/mock-data";
 import {
-  checkRateLimit,
   extractServerIp,
   getParticipantSession,
   isOrganizerRequest,
 } from "@/lib/server-auth";
+import { checkRequestRateLimit } from "@/lib/shared-rate-limit";
 import { withDbWrite } from "@/lib/server-db";
 import {
   PublicJudgeSummary,
@@ -20,10 +19,18 @@ import {
   TrackId,
   TrackSubmission,
 } from "@/lib/types";
+import { getPublishedCompetitionById } from "@/lib/published-competitions";
+import { verifyParticipantSessionIdentity } from "@/lib/participant-identity";
 
 export async function POST(req: NextRequest) {
   const realIp = extractServerIp(req);
-  const rate = checkRateLimit(`sub:${realIp}`, 20, 60_000);
+  const rate = await checkRequestRateLimit("submission", realIp, 20, 60_000);
+  if (!rate.available) {
+    return NextResponse.json(
+      { error: "Nộp bài hiện chưa sẵn sàng. Vui lòng thử lại sau." },
+      { status: 503 }
+    );
+  }
   if (!rate.allowed) {
     return NextResponse.json(
       {
@@ -49,7 +56,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Dữ liệu không hợp lệ." }, { status: 400 });
   }
 
-  const comp = INITIAL_COMPETITIONS.find((c) => c.id === body.competitionId);
+  const comp = body.competitionId
+    ? await getPublishedCompetitionById(body.competitionId)
+    : null;
   if (!comp || comp.hostMode !== "hosted") {
     return NextResponse.json(
       { error: "Chỉ sự kiện hustly buddy mới hỗ trợ nộp bài theo Track." },
@@ -59,6 +68,12 @@ export async function POST(req: NextRequest) {
   if (comp.status === "upcoming") {
     return NextResponse.json(
       { error: `Cổng nộp bài của ${comp.title} chưa mở (${comp.timeline}).` },
+      { status: 400 }
+    );
+  }
+  if (comp.status === "ended") {
+    return NextResponse.json(
+      { error: "Cuộc thi này đã kết thúc — cổng đăng ký và nộp bài đã đóng." },
       { status: 400 }
     );
   }
@@ -96,6 +111,17 @@ export async function POST(req: NextRequest) {
 
   const isOrg = isOrganizerRequest(req);
   const participant = getParticipantSession(req);
+  if (!isOrg && participant) {
+    const identityCheck = await verifyParticipantSessionIdentity(
+      participant.userId
+    );
+    if (!identityCheck.valid) {
+      return NextResponse.json(
+        { error: identityCheck.error },
+        { status: identityCheck.status }
+      );
+    }
+  }
 
   const outcome = await withDbWrite((db) => {
     const knownTeams: Pick<Team, "id" | "name">[] = [
@@ -118,14 +144,14 @@ export async function POST(req: NextRequest) {
       return {
         status: 403,
         error:
-          "Đội chưa hoàn tất Đăng ký đội (kiểm tra IP) cho cuộc thi này — vui lòng đăng ký đội trước khi nộp bài.",
+          "Đội chưa hoàn tất Đăng ký đội cho cuộc thi này — vui lòng đăng ký đội trước khi nộp bài.",
       };
     }
     if (teamSessions.every((r) => Boolean(r.revoked))) {
       return {
         status: 403,
         error:
-          "Đội đã bị BTC thu hồi phiên do vi phạm chống clone — không thể nộp bài.",
+          "Đội đã bị Ban tổ chức thu hồi phiên do vi phạm quy định chống tài khoản ảo — không thể nộp bài.",
       };
     }
 
@@ -135,7 +161,7 @@ export async function POST(req: NextRequest) {
         return {
           status: 401,
           error:
-            "Vui lòng hoàn tất Đăng ký đội hoặc đăng nhập phiên thành viên của đội này trước khi nộp bài.",
+            "Vui lòng đăng ký đội hoặc đăng nhập phiên đội của bạn trước khi nộp bài.",
         };
       }
       if (
@@ -144,14 +170,73 @@ export async function POST(req: NextRequest) {
       ) {
         return {
           status: 403,
-          error: `Phiên hiện tại thuộc đội ${participant.teamName}. Vui lòng đăng ký hoặc đăng nhập đúng đội ${teamName} tại ${comp.title} để nộp bài.`,
+          error: `Phiên hiện tại thuộc đội ${participant.teamName}. Vui lòng đăng nhập đúng phiên đội ${teamName} tại ${comp.title} để nộp bài.`,
         };
       }
+      const team = db.teams.find((candidate) => candidate.id === canonicalTeamId);
+      const callerEmail = normalizeCanonicalEmail(participant.email);
+      const callerIsRegisteredMember = teamSessions.some((record) => {
+        if (record.revoked) return false;
+        const identityMatches = participant.userId
+          ? record.authUserId === participant.userId ||
+            (!record.authUserId &&
+              (record.canonicalEmail === callerEmail ||
+                normalizeCanonicalEmail(record.rawEmail) === callerEmail))
+          : record.canonicalEmail === callerEmail ||
+            normalizeCanonicalEmail(record.rawEmail) === callerEmail;
+        return (
+          identityMatches &&
+          Boolean(
+            team?.members.some((member) => member.id === `M-${record.id}`)
+          )
+        );
+      });
+      const callerIsAcceptedMember = db.joinRequests.some((request) => {
+        if (
+          request.status !== "accepted" ||
+          request.teamId !== canonicalTeamId ||
+          request.competitionId !== comp.id
+        ) {
+          return false;
+        }
+        return participant.userId
+          ? request.applicantAuthUserId === participant.userId ||
+            (!request.applicantAuthUserId &&
+              normalizeCanonicalEmail(request.applicantEmail ?? "") ===
+                callerEmail)
+          : normalizeCanonicalEmail(request.applicantEmail ?? "") ===
+              callerEmail;
+      });
+      const callerIsInvitedMember =
+        Boolean(participant.userId) &&
+        Boolean(
+          team?.members.some(
+            (member) =>
+              db.candidateAuthUserIds[member.id] === participant.userId
+          )
+        );
+      if (
+        !callerIsRegisteredMember &&
+        !callerIsAcceptedMember &&
+        !callerIsInvitedMember
+      ) {
+        return {
+          status: 403,
+          error:
+            "Tài khoản này không còn là thành viên hợp lệ của đội. Vui lòng đăng nhập lại hoặc liên hệ trưởng nhóm.",
+        };
+      }
+
       const callerCanonical = normalizeCanonicalEmail(participant.email);
       const callerSessions = teamSessions.filter(
         (r) =>
-          r.canonicalEmail === callerCanonical ||
-          normalizeCanonicalEmail(r.rawEmail) === callerCanonical
+          (participant.userId
+            ? r.authUserId === participant.userId ||
+              (!r.authUserId &&
+                (r.canonicalEmail === callerCanonical ||
+                  normalizeCanonicalEmail(r.rawEmail) === callerCanonical))
+            : r.canonicalEmail === callerCanonical ||
+              normalizeCanonicalEmail(r.rawEmail) === callerCanonical)
       );
       if (
         callerSessions.length > 0 &&
@@ -160,7 +245,7 @@ export async function POST(req: NextRequest) {
         return {
           status: 403,
           error:
-            "Đội đã bị BTC thu hồi phiên do vi phạm chống clone — không thể nộp bài.",
+            "Đội đã bị Ban tổ chức thu hồi phiên do vi phạm quy định chống tài khoản ảo — không thể nộp bài.",
         };
       }
     }

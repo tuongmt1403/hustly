@@ -13,7 +13,9 @@ export async function GET(req: NextRequest) {
   const data = await withDbRead((db) => ({
     judges: db.judges,
     submissions: db.submissions,
+    evaluations: db.evaluations,
     cloneAlerts: db.cloneAlerts,
+    suggestions: db.suggestions,
     activeSessionCount: db.ipRecords.filter((r) => !r.revoked).length,
     demoToolsEnabled: process.env.ALLOW_DEMO_TOOLS !== "false",
   }));

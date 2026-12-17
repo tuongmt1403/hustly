@@ -5,11 +5,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useOrganizerSummary } from "@/lib/store";
 
-const NAV_LINKS = [
+const STUDENT_NAV_LINKS = [
   { href: "/", label: "Giới thiệu" },
   { href: "/competitions", label: "Cuộc thi" },
   { href: "/matching", label: "Ghép đội" },
-  { href: "/organizer", label: "BTC" },
+  { href: "/account", label: "Tài khoản" },
 ];
 
 function BrandEmblem() {
@@ -75,6 +75,10 @@ export function Navbar() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [menuOpen]);
 
+  const navLinks = [
+    ...STUDENT_NAV_LINKS,
+    { href: "/organizer", label: authenticated ? "BTC" : "Cổng BTC" },
+  ];
   const showBadge = authenticated && pendingCount > 0;
 
   return (
@@ -94,11 +98,12 @@ export function Navbar() {
           aria-label="Điều hướng chính"
           className="hidden items-center gap-1 rounded-full border border-white/[0.09] bg-white/[0.04] p-1 md:flex"
         >
-          {NAV_LINKS.map((item) => {
+          {navLinks.map((item) => {
             const active =
               item.href === "/"
                 ? pathname === "/"
                 : pathname.startsWith(item.href);
+            const isOrganizerLink = item.href === "/organizer";
             return (
               <Link
                 key={item.href}
@@ -106,12 +111,14 @@ export function Navbar() {
                 aria-current={active ? "page" : undefined}
                 className={
                   active
-                    ? "inline-flex items-center whitespace-nowrap rounded-full bg-white/[0.14] px-2.5 py-1.5 text-[13.5px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-colors lg:px-3.5 lg:text-[14px]"
-                    : "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1.5 text-[13.5px] font-medium text-[#C7D0EA] transition-colors hover:bg-white/[0.06] hover:text-white lg:px-3.5 lg:text-[14px]"
+                    ? "inline-flex items-center whitespace-nowrap rounded-full bg-white/[0.14] px-3 py-1.5 text-[13.5px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-colors lg:px-3.5 lg:text-[14px]"
+                    : isOrganizerLink
+                      ? "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1.5 text-[13px] font-medium text-[#9BA8CC] transition-colors hover:bg-white/[0.06] hover:text-white lg:px-3"
+                      : "inline-flex items-center whitespace-nowrap rounded-full px-3 py-1.5 text-[13.5px] font-medium text-[#C7D0EA] transition-colors hover:bg-white/[0.06] hover:text-white lg:px-3.5 lg:text-[14px]"
                 }
               >
                 <span>{item.label}</span>
-                {item.href === "/organizer" && showBadge && (
+                {isOrganizerLink && showBadge && (
                   <span
                     className="ml-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#3350C8] px-1.5 text-[11px] font-semibold leading-none text-white ring-1 ring-[#8DA2FF]/45"
                     aria-label={`${pendingCount} cảnh báo chờ duyệt`}
@@ -196,7 +203,7 @@ export function Navbar() {
           className="border-t border-white/10 bg-[#04071A] px-6 pb-5 pt-3 shadow-[0_20px_40px_-16px_rgba(2,4,16,0.9)] md:hidden"
         >
           <div className="grid gap-1">
-            {NAV_LINKS.map((item) => {
+            {navLinks.map((item) => {
               const active =
                 item.href === "/"
                   ? pathname === "/"

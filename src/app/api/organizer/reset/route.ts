@@ -21,6 +21,8 @@ export async function POST(req: NextRequest) {
     judges: fresh.judges,
     submissions: fresh.submissions,
     cloneAlerts: fresh.cloneAlerts,
+    suggestions: fresh.suggestions,
+    chatMessageCount: fresh.chatMessages.length,
     activeSessionCount: fresh.ipRecords.filter((r) => !r.revoked).length,
     pendingCount: fresh.cloneAlerts.filter((a) => a.status === "PENDING").length,
   });
