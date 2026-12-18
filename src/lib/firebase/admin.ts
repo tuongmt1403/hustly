@@ -21,7 +21,10 @@ function getFirebaseAdminApp() {
     throw new Error("FIREBASE_PROJECT_ID must be configured.");
   }
 
-  const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.replace(
+    /^\uFEFF/,
+    ""
+  );
   let credential;
   if (serviceAccountJson) {
     let serviceAccountValue: Record<string, unknown>;

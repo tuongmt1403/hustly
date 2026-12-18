@@ -2,6 +2,9 @@
   "name": "hustly-space-platform",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": "24.x"
+  },
   "description": "Hustly Space — Brand Landing Page & Operational Platform (IP Anti-Clone, Role-Gap Smart Matching, Hosted Track Submissions & COI-Aware Judge Auto-Balancer)",
   "scripts": {
     "predev": "node scripts/extract-sky.mjs",
@@ -26,7 +29,7 @@
   "dependencies": {
     "@firebase/app": "0.13.2",
     "@firebase/auth": "1.10.8",
-    "firebase-admin": "14.7.0",
+    "firebase-admin": "^13.5.0",
     "next": "^15.5.31",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
