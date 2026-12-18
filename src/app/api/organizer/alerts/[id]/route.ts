@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isOrganizerRequest } from "@/lib/server-auth";
+import { isVerifiedOrganizerRequest } from "@/lib/server-auth";
 import { withDbWrite } from "@/lib/server-db";
 import { AlertStatus } from "@/lib/types";
 
@@ -7,7 +7,7 @@ export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!isOrganizerRequest(req)) {
+  if (!(await isVerifiedOrganizerRequest(req))) {
     return NextResponse.json(
       { error: "Vui lòng đăng nhập quyền BTC." },
       { status: 401 }

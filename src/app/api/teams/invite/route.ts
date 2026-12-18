@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeCanonicalEmail } from "@/lib/anti-clone";
-import { getParticipantSession, isOrganizerRequest } from "@/lib/server-auth";
+import { getParticipantSession, isVerifiedOrganizerRequest } from "@/lib/server-auth";
 import { withDbWrite } from "@/lib/server-db";
 import { verifyParticipantSessionIdentity } from "@/lib/participant-identity";
+import { isParticipantTeamLeader } from "@/lib/team-authorization";
 
 export async function POST(req: NextRequest) {
-  const isOrg = isOrganizerRequest(req);
+  const isOrg = await isVerifiedOrganizerRequest(req);
   const participant = getParticipantSession(req);
   if (!isOrg && !participant) {
     return NextResponse.json(
@@ -78,6 +79,16 @@ export async function POST(req: NextRequest) {
     const cand = db.candidates.find((c) => c.id === candidateId);
     if (!team || !cand) {
       return { status: 404, error: "Không tìm thấy đội hoặc ứng viên." };
+    }
+    if (
+      !isOrg &&
+      participant &&
+      !isParticipantTeamLeader(db, participant, teamId)
+    ) {
+      return {
+        status: 403,
+        error: "Chỉ trưởng nhóm mới có thể mời thành viên.",
+      };
     }
     if (team.members.length >= team.maxSize) {
       return { status: 409, error: "Đội đã đủ số lượng thành viên tối đa." };

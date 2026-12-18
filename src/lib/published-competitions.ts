@@ -78,12 +78,12 @@ export async function getPublishedCompetitionBySlug(
 export async function getPublishedCompetitionById(
   id: string
 ): Promise<Competition | null> {
-  const staticCompetition = [...INITIAL_COMPETITIONS, ...DEMO_COMPETITIONS].find(
-    (competition) => competition.id === id
-  );
-  if (staticCompetition) return staticCompetition;
   if (!process.env.FIREBASE_PROJECT_ID && !process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID) {
-    if (DEMO_CATALOG_ENABLED) return null;
+    if (DEMO_CATALOG_ENABLED) {
+      return [...INITIAL_COMPETITIONS, ...DEMO_COMPETITIONS].find(
+        (competition) => competition.id === id
+      ) ?? null;
+    }
     if (process.env.NODE_ENV === "production") {
       throw new Error("Firestore competition catalog is not configured.");
     }

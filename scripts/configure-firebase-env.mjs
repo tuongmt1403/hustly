@@ -44,6 +44,8 @@ function writeEnv(values) {
     "FIREBASE_PROJECT_ID",
     "GOOGLE_APPLICATION_CREDENTIALS",
     "NEXT_PUBLIC_SITE_URL",
+    "NEXT_PUBLIC_DEMO_CATALOG",
+    "ALLOW_DEMO_TOOLS",
     "SESSION_SECRET",
     "PLATFORM_ADMIN_EMAILS",
     "PLATFORM_ORGANIZER_EMAILS",
@@ -83,13 +85,31 @@ try {
       "Service account JSON chỉ được chọn bằng đường dẫn; nội dung key không được in hoặc sao chép vào .env.local.\n\n"
   );
 
-  const apiKey = await ask("Firebase Web API key");
-  const authDomain = await ask("Firebase Auth domain (ví dụ project-id.firebaseapp.com)");
-  const projectId = await ask("Firebase Project ID");
-  const appId = await ask("Firebase Web App ID");
-  const credentialPathInput = await ask(
-    "Đường dẫn file service-account JSON (Firebase Console > Service accounts)"
+  const apiKey = await ask(
+    "Firebase Web API key",
+    values.get("NEXT_PUBLIC_FIREBASE_API_KEY") ?? ""
   );
+  const authDomain = await ask(
+    "Firebase Auth domain (ví dụ project-id.firebaseapp.com)",
+    values.get("NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN") ?? ""
+  );
+  const projectId = await ask(
+    "Firebase Project ID",
+    values.get("FIREBASE_PROJECT_ID") ??
+      values.get("NEXT_PUBLIC_FIREBASE_PROJECT_ID") ??
+      ""
+  );
+  const appId = await ask(
+    "Firebase Web App ID",
+    values.get("NEXT_PUBLIC_FIREBASE_APP_ID") ?? ""
+  );
+  const rawCredentialPathInput = await ask(
+    "Đường dẫn file service-account JSON (Firebase Console > Service accounts)",
+    values.get("GOOGLE_APPLICATION_CREDENTIALS") ?? ""
+  );
+  const credentialPathInput = rawCredentialPathInput
+    .replace(/^(['"])(.*)\1$/, "$2")
+    .trim();
   if (!credentialPathInput) {
     throw new Error("Cần nhập đường dẫn tới service-account JSON.");
   }
@@ -116,8 +136,12 @@ try {
     );
   }
 
-  const siteUrl =
-    (await ask("URL website local", "http://localhost:3001")).trim();
+  const siteUrl = (
+    await ask(
+      "URL website local",
+      values.get("NEXT_PUBLIC_SITE_URL") || "http://localhost:3001"
+    )
+  ).trim();
   try {
     const parsedUrl = new URL(siteUrl);
     if (
@@ -131,7 +155,12 @@ try {
     throw new Error("URL website phải dùng HTTPS (ngoại trừ localhost).");
   }
 
-  const adminEmails = (await ask("Email Admin được cấp quyền")).toLowerCase();
+  const adminEmails = (
+    await ask(
+      "Email Admin được cấp quyền",
+      values.get("PLATFORM_ADMIN_EMAILS") ?? ""
+    )
+  ).toLowerCase();
   const normalizedAdminEmails = adminEmails
     .split(",")
     .map((email) => email.trim())
@@ -145,7 +174,10 @@ try {
     throw new Error("Nhập ít nhất một email Admin hợp lệ.");
   }
   const organizerEmails = (
-    await ask("Email BTC được cấp quyền (có thể để trống)")
+    await ask(
+      "Email BTC được cấp quyền (có thể để trống)",
+      values.get("PLATFORM_ORGANIZER_EMAILS") ?? ""
+    )
   )
     .toLowerCase()
     .split(",")
@@ -160,8 +192,10 @@ try {
   values.set("NEXT_PUBLIC_FIREBASE_PROJECT_ID", projectId);
   values.set("NEXT_PUBLIC_FIREBASE_APP_ID", appId);
   values.set("FIREBASE_PROJECT_ID", projectId);
-  values.set("GOOGLE_APPLICATION_CREDENTIALS", credentialPath);
+  values.set("GOOGLE_APPLICATION_CREDENTIALS", credentialPath.replace(/\\/g, "/"));
   values.set("NEXT_PUBLIC_SITE_URL", siteUrl.replace(/\/$/, ""));
+  values.set("NEXT_PUBLIC_DEMO_CATALOG", "false");
+  values.set("ALLOW_DEMO_TOOLS", "false");
   values.set(
     "SESSION_SECRET",
     values.get("SESSION_SECRET") || crypto.randomBytes(48).toString("base64url")

@@ -1,4 +1,11 @@
 import { firestore } from "./firebase-admin.mjs";
+import {
+  LEGACY_COLLECTION,
+  LEGACY_DOC_ID,
+  META_COLLECTION,
+  META_DOC_ID,
+  SCHEMA_VERSION,
+} from "./firestore-v2-helpers.mjs";
 
 if (process.env.CONFIRM_INIT_EMPTY_HUSTLY_DB !== "true") {
   throw new Error(
@@ -6,38 +13,39 @@ if (process.env.CONFIRM_INIT_EMPTY_HUSTLY_DB !== "true") {
   );
 }
 
-const initialState = {
-  version: 1,
-  nextAlertSeq: 1,
-  nextSessionSeq: 1,
-  nextSubmissionSeq: 1,
-  nextJoinRequestSeq: 1,
-  nextSuggestionSeq: 1,
-  nextCandidateSeq: 1,
-  nextChatSeq: 1,
-  ipRecords: [],
-  cloneAlerts: [],
-  teams: [],
-  candidates: [],
-  candidateAuthUserIds: {},
-  judges: [],
-  submissions: [],
-  evaluations: [],
-  joinRequests: [],
-  suggestions: [],
-  chatMessages: [],
-};
-const stateRef = firestore.collection("hustly_app_state").doc("current");
+const metaRef = firestore.collection(META_COLLECTION).doc(META_DOC_ID);
+const legacyRef = firestore.collection(LEGACY_COLLECTION).doc(LEGACY_DOC_ID);
+
 await firestore.runTransaction(async (transaction) => {
-  const existing = await transaction.get(stateRef);
-  if (existing.exists) {
-    throw new Error("Hustly state already exists; initialization did not overwrite it.");
+  const [metaSnap, legacySnap] = await Promise.all([
+    transaction.get(metaRef),
+    transaction.get(legacyRef),
+  ]);
+  if (metaSnap.exists) {
+    throw new Error(
+      "Hustly v2 multi-collection state already exists; initialization did not overwrite it."
+    );
   }
-  transaction.create(stateRef, {
-    revision: 1,
-    state: initialState,
-    updated_at: new Date().toISOString(),
+  if (legacySnap.exists) {
+    throw new Error(
+      "Legacy hustly_app_state/current exists. Run 'npm run db:migrate-collections' instead of initializing empty state."
+    );
+  }
+
+  transaction.create(metaRef, {
+    schemaVersion: SCHEMA_VERSION,
+    version: 1,
+    nextAlertSeq: 1,
+    nextSessionSeq: 1,
+    nextSubmissionSeq: 1,
+    nextJoinRequestSeq: 1,
+    nextSuggestionSeq: 1,
+    nextCandidateSeq: 1,
+    nextChatSeq: 1,
+    updatedAt: new Date().toISOString(),
   });
 });
 
-console.log("Initialized empty Hustly Firestore state without demo records.");
+console.log(
+  `Initialized empty Hustly Firestore v${SCHEMA_VERSION} counters (${META_COLLECTION}/${META_DOC_ID}) without demo records.`
+);

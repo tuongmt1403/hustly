@@ -191,18 +191,18 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/#hack" className={linkClass}>
-                  HACK@HUSTLY
+                <Link href="/competitions" className={linkClass}>
+                  Khám phá cuộc thi
                 </Link>
               </li>
               <li>
-                <Link href="/#san-pham" className={linkClass}>
-                  Sản phẩm nổi bật
+                <Link href="/matching" className={linkClass}>
+                  Tìm đồng đội
                 </Link>
               </li>
               <li>
-                <Link href="/#hoi-dap" className={linkClass}>
-                  Hỏi đáp
+                <Link href="/#doi-tac" className={linkClass}>
+                  Hợp tác cùng Hustly
                 </Link>
               </li>
             </ul>

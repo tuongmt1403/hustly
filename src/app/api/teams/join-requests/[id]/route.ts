@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeCanonicalEmail } from "@/lib/anti-clone";
-import { getParticipantSession, isOrganizerRequest } from "@/lib/server-auth";
+import { getParticipantSession, isVerifiedOrganizerRequest } from "@/lib/server-auth";
 import { withDbWrite } from "@/lib/server-db";
 import { makeInitials } from "@/lib/smart-matching";
 import { JoinRequest } from "@/lib/types";
 import { verifyParticipantSessionIdentity } from "@/lib/participant-identity";
+import { isParticipantTeamLeader } from "@/lib/team-authorization";
 
 function sanitizeJoinRequests(
   requests: JoinRequest[],
@@ -40,7 +41,7 @@ export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const isOrg = isOrganizerRequest(req);
+  const isOrg = await isVerifiedOrganizerRequest(req);
   const participant = getParticipantSession(req);
   if (!isOrg && !participant) {
     return NextResponse.json(
@@ -83,6 +84,17 @@ export async function PATCH(
     const jr = db.joinRequests.find((r) => r.id === id);
     if (!jr) {
       return { status: 404 as const, error: "Không tìm thấy yêu cầu tham gia." };
+    }
+
+    if (
+      !isOrg &&
+      participant &&
+      !isParticipantTeamLeader(db, participant, jr.teamId)
+    ) {
+      return {
+        status: 403 as const,
+        error: "Chỉ trưởng nhóm mới có thể duyệt yêu cầu tham gia.",
+      };
     }
 
     if (!isOrg && participant && participant.teamId !== jr.teamId) {

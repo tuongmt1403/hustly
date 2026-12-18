@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedJudge } from "@/lib/judge-auth";
-import { isSubmissionAssignedToJudge } from "@/lib/judging";
-import { withDbRead } from "@/lib/server-db";
+import { getJudgeAssignedSubmissionsBundle } from "@/lib/server-db";
 
 export async function GET() {
   try {
@@ -13,30 +12,7 @@ export async function GET() {
       );
     }
 
-    const submissions = await withDbRead((db) =>
-      db.submissions
-        .filter((submission) =>
-          isSubmissionAssignedToJudge(submission.assignedJudgeIds, judge.id)
-        )
-        .map((submission) => ({
-          id: submission.id,
-          competitionId: submission.competitionId,
-          teamName: submission.teamName,
-          university: submission.university,
-          trackId: submission.trackId,
-          projectTitle: submission.projectTitle,
-          tagline: submission.tagline,
-          pitchDeckUrl: submission.pitchDeckUrl,
-          demoUrl: submission.demoUrl,
-          submittedAt: submission.submittedAt,
-          evaluation:
-            db.evaluations.find(
-              (evaluation) =>
-                evaluation.submissionId === submission.id &&
-                evaluation.judgeId === judge.id
-            ) ?? null,
-        }))
-    );
+    const submissions = await getJudgeAssignedSubmissionsBundle(judge.id);
 
     return NextResponse.json({ judge, submissions });
   } catch (error) {

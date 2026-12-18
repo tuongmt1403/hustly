@@ -33,7 +33,8 @@ Admin and staff accounts are provisioned in Firebase Authentication and authoriz
 npm run typecheck
 npm run lint
 npm run test
+npm run test:load
 npm run build
 ```
 
-These checks do not replace testing against a real Firebase staging project. Before opening registration, follow the role-by-role checklist in [docs/production-setup.md](./docs/production-setup.md). The current application state uses one Firestore document and is intended for a prototype or small pilot, not high-volume events.
+These checks do not replace testing against a real Firebase staging project. Before opening registration, deploy `firestore.rules` + `firestore.indexes.json` (`firebase deploy --only firestore`), initialize or migrate the v2 multi-collection Firestore schema, run `npm run pilot:verify` and `npm run db:backup` / `npm run db:restore`, and follow the role-by-role checklist in [docs/production-setup.md](./docs/production-setup.md).

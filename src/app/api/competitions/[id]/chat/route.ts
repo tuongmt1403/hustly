@@ -5,11 +5,13 @@ import {
   getParticipantSession,
 } from "@/lib/server-auth";
 import { checkRequestRateLimit } from "@/lib/shared-rate-limit";
-import { withDbRead, withDbWrite } from "@/lib/server-db";
+import {
+  appendCompetitionChatMessage,
+  getCompetitionChatBundle,
+} from "@/lib/server-db";
 import { makeInitials } from "@/lib/smart-matching";
 import {
   ChatIntent,
-  CompetitionChatMessage,
   RolePillar,
 } from "@/lib/types";
 
@@ -39,32 +41,19 @@ export async function GET(
       ? (rawIntent as ChatIntent)
       : null;
 
-  const data = await withDbRead((db) => {
-    const compMessages = db.chatMessages
-      .filter((m) => m.competitionId === comp.id)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const data = await getCompetitionChatBundle(
+    comp.id,
+    intentFilter,
+    comp.status === "ended"
+  );
 
-    const messages = intentFilter
-      ? compMessages.filter((m) => m.intent === intentFilter)
-      : compMessages;
-
-    const recruitingTeams =
-      comp.status === "ended"
-        ? []
-        : db.teams.filter(
-            (t) => t.competitionId === comp.id && t.members.length < t.maxSize
-          );
-
-    return {
-      competitionId: comp.id,
-      competitionTitle: comp.title,
-      messages,
-      recruitingTeams,
-      totalMessages: compMessages.length,
-    };
+  return NextResponse.json({
+    competitionId: comp.id,
+    competitionTitle: comp.title,
+    messages: data.messages,
+    recruitingTeams: data.recruitingTeams,
+    totalMessages: data.totalMessages,
   });
-
-  return NextResponse.json(data);
 }
 
 export async function POST(
@@ -169,45 +158,16 @@ export async function POST(
           : "")
       : "";
 
-  const outcome = await withDbWrite((db) => {
-    let verifiedTeamId: string | undefined;
-    let verifiedTeamName: string | undefined;
-
-    if (intent === "recruiting" && candidateTeamId) {
-      const matchedTeam = db.teams.find(
-        (t) => t.id === candidateTeamId && t.competitionId === comp.id
-      );
-      if (matchedTeam) {
-        verifiedTeamId = matchedTeam.id;
-        verifiedTeamName = matchedTeam.name;
-      }
-    }
-
-    const created: CompetitionChatMessage = {
-      id: `MSG-${String(db.nextChatSeq++).padStart(2, "0")}`,
-      competitionId: comp.id,
-      senderName,
-      senderInitials: makeInitials(senderName),
-      university,
-      rolePillar,
-      intent,
-      ...(verifiedTeamId
-        ? { teamId: verifiedTeamId, teamName: verifiedTeamName }
-        : {}),
-      ...(intent === "recruiting" && lookingForPillars.length > 0
-        ? { lookingForPillars }
-        : {}),
-      content,
-      createdAt: new Date().toISOString(),
-    };
-
-    db.chatMessages.push(created);
-
-    const messages = db.chatMessages
-      .filter((m) => m.competitionId === comp.id)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-
-    return { message: created, messages };
+  const outcome = await appendCompetitionChatMessage({
+    competitionId: comp.id,
+    senderName,
+    senderInitials: makeInitials(senderName),
+    university,
+    rolePillar,
+    intent,
+    candidateTeamId,
+    lookingForPillars,
+    content,
   });
 
   return NextResponse.json(outcome);

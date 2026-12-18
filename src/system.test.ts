@@ -18,6 +18,20 @@ import {
   isJudgeScoreList,
   isSubmissionAssignedToJudge,
 } from "./lib/judging";
+import {
+  buildFullStateCollectionSnapshots,
+  computeBackupChecksum,
+  computeStateCollectionDiff,
+  FIRESTORE_COLLECTIONS,
+  type ServerDatabase,
+  verifyBackupEnvelope,
+} from "./lib/firestore-schema";
+import { areDemoToolsEnabled } from "./lib/demo-tools";
+import { isParticipantTeamLeader } from "./lib/team-authorization";
+import {
+  isCompetitionDeadlinePassed,
+  parseCompetitionDeadline,
+} from "./lib/competition-deadline";
 import { DEMO_COMPETITIONS, getCompetitionBySlug } from "./lib/mock-data";
 import type {
   Candidate,
@@ -26,6 +40,26 @@ import type {
   Team,
   TrackSubmission,
 } from "./lib/types";
+
+test("competition deadlines use the Vietnam end-of-day boundary", () => {
+  const deadline = parseCompetitionDeadline("19/12/2026");
+  assert.equal(deadline, Date.parse("2026-12-19T16:59:59.999Z"));
+  assert.equal(
+    isCompetitionDeadlinePassed(
+      { deadline: "19/12/2026" },
+      Date.parse("2026-12-19T16:59:59.999Z")
+    ),
+    false
+  );
+  assert.equal(
+    isCompetitionDeadlinePassed(
+      { deadline: "19/12/2026" },
+      Date.parse("2026-12-19T17:00:00.000Z")
+    ),
+    true
+  );
+  assert.equal(parseCompetitionDeadline("31/02/2026"), null);
+});
 
 const REGISTRATION_INPUT: IpRegistrationInput = {
   fullName: "Test User",
@@ -329,4 +363,311 @@ test("participant tokens reject tampering and accept an intact session", async (
   assert.deepEqual(auth.verifyParticipantToken(token), session);
   assert.equal(auth.verifyParticipantToken(`${token}tampered`), null);
   assert.equal("userId" in auth.toPublicParticipantSession(session), false);
+});
+
+function createEmptyTestDb(): ServerDatabase {
+  return {
+    version: 1,
+    nextAlertSeq: 1,
+    nextSessionSeq: 1,
+    nextSubmissionSeq: 1,
+    nextJoinRequestSeq: 1,
+    nextSuggestionSeq: 1,
+    nextCandidateSeq: 1,
+    nextChatSeq: 1,
+    ipRecords: [],
+    cloneAlerts: [],
+    teams: [],
+    candidates: [],
+    candidateAuthUserIds: {},
+    judges: [],
+    submissions: [],
+    evaluations: [],
+    joinRequests: [],
+    suggestions: [],
+    chatMessages: [],
+  };
+}
+
+test("demo tools default off in production and remain opt-in there", () => {
+  assert.equal(areDemoToolsEnabled("production", undefined), false);
+  assert.equal(areDemoToolsEnabled("production", "true"), false);
+  assert.equal(areDemoToolsEnabled("development", undefined), true);
+  assert.equal(areDemoToolsEnabled("development", "false"), false);
+});
+
+test("team management requires the authenticated participant to be its leader", () => {
+  const db = createEmptyTestDb();
+  db.teams.push({
+    id: "team-1",
+    name: "Team One",
+    competitionId: "hack-2027",
+    competitionType: "hackathon",
+    maxSize: 5,
+    members: [
+      {
+        id: "M-SES-01",
+        name: "Leader",
+        initials: "LE",
+        universityId: "hust",
+        university: "HUST",
+        rolePillar: "tech",
+        roleTitle: "Engineer",
+        skills: ["TypeScript"],
+        tribe: "ferno",
+        isLeader: true,
+      },
+      {
+        id: "M-JR-01",
+        name: "Member",
+        initials: "ME",
+        universityId: "neu",
+        university: "NEU",
+        rolePillar: "design",
+        roleTitle: "Designer",
+        skills: ["Figma"],
+        tribe: "jade",
+      },
+    ],
+  });
+  db.ipRecords.push({
+    id: "SES-01",
+    authUserId: "leader-uid",
+    fullName: "Leader",
+    rawEmail: "leader@example.com",
+    canonicalEmail: "leader@example.com",
+    ipAddress: "203.0.113.1",
+    networkLabel: "Test network",
+    deviceId: "leader-device",
+    deviceLabel: "Test browser",
+    universityId: "hust",
+    university: "HUST",
+    activeTeamByCompetition: {
+      "hack-2027": { teamId: "team-1", teamName: "Team One" },
+    },
+    registeredAt: "2026-12-18T00:00:00.000Z",
+    revoked: false,
+  });
+
+  const leaderSession = {
+    userId: "leader-uid",
+    email: "leader@example.com",
+    fullName: "Leader",
+    teamId: "team-1",
+    teamName: "Team One",
+    competitionId: "hack-2027",
+  };
+  const memberSession = {
+    ...leaderSession,
+    userId: "member-uid",
+    email: "member@example.com",
+    fullName: "Member",
+  };
+  assert.equal(isParticipantTeamLeader(db, leaderSession), true);
+  assert.equal(isParticipantTeamLeader(db, memberSession), false);
+  assert.equal(
+    isParticipantTeamLeader(db, leaderSession, "different-team"),
+    false
+  );
+});
+
+test("multi-collection diff emits only modified/deleted docs and preserves candidate auth links", () => {
+  const before = createEmptyTestDb();
+  before.candidates.push(
+    {
+      id: "cand-1",
+      name: "Nguyen A",
+      initials: "NA",
+      universityId: "hust",
+      university: "HUST",
+      rolePillar: "tech",
+      roleTitle: "Backend",
+      skills: ["Node.js"],
+      tribe: "ferno",
+      bioVi: "Builder",
+      pastCompetitions: 2,
+    },
+    {
+      id: "cand-2",
+      name: "Tran B",
+      initials: "TB",
+      universityId: "neu",
+      university: "NEU",
+      rolePillar: "business",
+      roleTitle: "Strategy",
+      skills: ["GTM"],
+      tribe: "ocea",
+      bioVi: "Lead",
+      pastCompetitions: 1,
+    }
+  );
+  before.candidateAuthUserIds["cand-1"] = "uid-1";
+
+  const after = structuredClone(before);
+  after.nextChatSeq = 2;
+  after.chatMessages.push({
+    id: "MSG-01",
+    competitionId: "hack-2027",
+    senderName: "Nguyen A",
+    senderInitials: "NA",
+    university: "HUST",
+    rolePillar: "tech",
+    intent: "looking-for-team",
+    content: "Tim doi thi Hackathon",
+    createdAt: "2026-12-18T00:00:00.000Z",
+  });
+  after.candidates = after.candidates.filter((c) => c.id !== "cand-2");
+
+  const diff = computeStateCollectionDiff(before, after);
+  assert.equal(diff.metaChanged, true);
+
+  const chatChange = diff.collectionChanges.find(
+    (c) => c.collection === FIRESTORE_COLLECTIONS.chatMessages
+  );
+  assert.equal(chatChange?.upserts.length, 1);
+  assert.equal(chatChange?.upserts[0]?.docId, "MSG-01");
+  assert.equal(chatChange?.deletes.length, 0);
+
+  const candChange = diff.collectionChanges.find(
+    (c) => c.collection === FIRESTORE_COLLECTIONS.candidates
+  );
+  assert.deepEqual(candChange?.deletes, ["cand-2"]);
+  assert.equal(candChange?.upserts.length, 0);
+
+  // Verify candidate _authUserId round-trip in full snapshot
+  const snapshot = buildFullStateCollectionSnapshots(after);
+  const candCol = snapshot.collections.find(
+    (c) => c.collection === FIRESTORE_COLLECTIONS.candidates
+  );
+  assert.equal(candCol?.docs[0]?.data._authUserId, "uid-1");
+});
+
+test("multi-collection layout scales cleanly past 1.2 MiB without oversized single documents", () => {
+  const bigDb = createEmptyTestDb();
+  for (let i = 1; i <= 600; i += 1) {
+    bigDb.teams.push({
+      id: `team-${i}`,
+      name: `Team Scale ${i}`,
+      competitionId: "hack-2027",
+      competitionType: "hackathon",
+      maxSize: 5,
+      members: [
+        {
+          id: `M-${i}-1`,
+          name: `Member ${i} A`,
+          initials: "MA",
+          universityId: "hust",
+          university: "ĐH Bách khoa Hà Nội (HUST)",
+          rolePillar: "tech",
+          roleTitle: "Fullstack Engineer",
+          skills: ["Next.js", "TypeScript", "Cloud Firestore"],
+          tribe: "ferno",
+          isLeader: true,
+        },
+        {
+          id: `M-${i}-2`,
+          name: `Member ${i} B`,
+          initials: "MB",
+          universityId: "fpt",
+          university: "ĐH FPT Hà Nội",
+          rolePillar: "design",
+          roleTitle: "UI/UX Designer",
+          skills: ["Figma", "Pitch Deck"],
+          tribe: "jade",
+        },
+      ],
+    });
+  }
+  for (let i = 1; i <= 1800; i += 1) {
+    bigDb.chatMessages.push({
+      id: `MSG-${i}`,
+      competitionId: "hack-2027",
+      senderName: `Student ${i}`,
+      senderInitials: "ST",
+      university: "ĐH Kinh tế Quốc dân (NEU)",
+      rolePillar: "business",
+      intent: "looking-for-team",
+      content: `Mình đi một mình tìm đội Hackathon mùa mới (${i}), mạnh GTM và thuyết trình.`,
+      createdAt: "2026-12-18T00:00:00.000Z",
+    });
+  }
+  for (let i = 1; i <= 300; i += 1) {
+    bigDb.submissions.push({
+      id: `SUB-${i}`,
+      competitionId: "hack-2027",
+      teamId: `team-${i}`,
+      teamName: `Team Scale ${i}`,
+      universityId: "hust",
+      university: "ĐH Bách khoa Hà Nội (HUST)",
+      memberUniversityIds: ["hust", "fpt"],
+      trackId: "ai-tech",
+      projectTitle: `Project ${i}`,
+      tagline: "Giải pháp ghép đội và chấm bài tự động",
+      pitchDeckUrl: `https://example.com/deck/${i}`,
+      demoUrl: `https://example.com/demo/${i}`,
+      submittedAt: "2026-12-18T00:00:00.000Z",
+      assignedJudgeIds: ["J-02", "J-03"],
+      coiAvoidedNames: ["Judge COI"],
+      assignmentNoteVi: "Chia 2 GK",
+    });
+    bigDb.evaluations.push(
+      {
+        id: `SUB-${i}:J-02`,
+        submissionId: `SUB-${i}`,
+        judgeId: "J-02",
+        scores: [8, 9, 8, 9],
+        classification: "advance",
+        comment: "Rất tốt",
+        updatedAt: "2026-12-18T00:00:00.000Z",
+      },
+      {
+        id: `SUB-${i}:J-03`,
+        submissionId: `SUB-${i}`,
+        judgeId: "J-03",
+        scores: [9, 8, 8, 9],
+        classification: "advance",
+        comment: "Demo chạy mượt",
+        updatedAt: "2026-12-18T00:00:00.000Z",
+      }
+    );
+  }
+
+  const snapshot = buildFullStateCollectionSnapshots(bigDb);
+  let totalBytes = 0;
+  let maxDocBytes = 0;
+  for (const col of snapshot.collections) {
+    for (const doc of col.docs) {
+      const size = Buffer.byteLength(JSON.stringify(doc.data), "utf8");
+      totalBytes += size;
+      if (size > maxDocBytes) maxDocBytes = size;
+    }
+  }
+  assert.ok(totalBytes > 1_200_000, `Expected >1.2 MiB combined, got ${totalBytes}`);
+  assert.ok(maxDocBytes < 10_240, `Expected single doc <10 KiB, got ${maxDocBytes}`);
+});
+
+test("backup checksum verification accepts intact envelopes and rejects tampering", () => {
+  const collections: Record<string, Record<string, unknown>> = {
+    hustly_meta: {
+      counters: { schemaVersion: 2, nextChatSeq: 5 },
+    },
+    hustly_teams: {
+      "team-1": { id: "team-1", name: "OrbitZero" },
+    },
+  };
+  const checksum = computeBackupChecksum(collections);
+  const envelope = {
+    schemaVersion: 2,
+    createdAt: "2026-12-18T00:00:00.000Z",
+    counts: { hustly_meta: 1, hustly_teams: 1 },
+    collections,
+    checksum,
+  };
+
+  assert.equal(verifyBackupEnvelope(envelope).valid, true);
+
+  const tampered = structuredClone(envelope);
+  (tampered.collections.hustly_teams["team-1"] as Record<string, unknown>).name =
+    "Tampered";
+  assert.equal(verifyBackupEnvelope(tampered).valid, false);
 });

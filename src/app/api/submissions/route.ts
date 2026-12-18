@@ -9,7 +9,7 @@ import { assignJudgesForSubmission } from "@/lib/judge-balancer";
 import {
   extractServerIp,
   getParticipantSession,
-  isOrganizerRequest,
+  isVerifiedOrganizerRequest,
 } from "@/lib/server-auth";
 import { checkRequestRateLimit } from "@/lib/shared-rate-limit";
 import { withDbWrite } from "@/lib/server-db";
@@ -21,6 +21,7 @@ import {
 } from "@/lib/types";
 import { getPublishedCompetitionById } from "@/lib/published-competitions";
 import { verifyParticipantSessionIdentity } from "@/lib/participant-identity";
+import { isCompetitionDeadlinePassed } from "@/lib/competition-deadline";
 
 export async function POST(req: NextRequest) {
   const realIp = extractServerIp(req);
@@ -77,6 +78,12 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  if (isCompetitionDeadlinePassed(comp)) {
+    return NextResponse.json(
+      { error: "Đã hết hạn nộp bài cho cuộc thi này." },
+      { status: 409 }
+    );
+  }
 
   const validTracks = (comp.tracks ?? []).map((t) => t.id);
   const trackId = body.trackId;
@@ -109,7 +116,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const isOrg = isOrganizerRequest(req);
+  const isOrg = await isVerifiedOrganizerRequest(req);
   const participant = getParticipantSession(req);
   if (!isOrg && participant) {
     const identityCheck = await verifyParticipantSessionIdentity(

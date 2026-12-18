@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isOrganizerRequest } from "@/lib/server-auth";
+import { areDemoToolsEnabled } from "@/lib/demo-tools";
+import { isVerifiedOrganizerRequest } from "@/lib/server-auth";
 import { resetServerDb } from "@/lib/server-db";
 
 export async function POST(req: NextRequest) {
-  if (!isOrganizerRequest(req)) {
+  if (!(await isVerifiedOrganizerRequest(req))) {
     return NextResponse.json(
       { error: "Vui lòng đăng nhập quyền BTC." },
       { status: 401 }
     );
   }
-  if (process.env.ALLOW_DEMO_TOOLS === "false") {
+  if (!areDemoToolsEnabled()) {
     return NextResponse.json(
       { error: "Không thể đặt lại dữ liệu trên môi trường production." },
       { status: 403 }

@@ -23,10 +23,10 @@ Hustly dùng Firebase Authentication và Cloud Firestore. Không cần Supabase,
 2. Trong **Project settings → General → Your apps**, thêm ứng dụng Web. Ghi lại `apiKey`, `authDomain`, `projectId` và `appId`.
 3. Vào **Authentication → Sign-in method**, bật **Email/Password**.
 4. Trong **Authentication → Settings → Authorized domains**, thêm `localhost` để phát triển và domain triển khai của Hustly khi deploy.
-5. Vào **Firestore Database**, tạo database ở khu vực gần người dùng. Triển khai rules khóa client bằng Firebase CLI nếu đã cài:
+5. Vào **Firestore Database**, tạo database ở khu vực gần người dùng. Triển khai rules khóa client và composite indexes bằng Firebase CLI:
 
    ```powershell
-   firebase deploy --only firestore:rules
+   firebase deploy --only firestore
    ```
 
    Rules trong repo từ chối mọi truy cập trực tiếp từ trình duyệt. Ứng dụng đi qua Next.js API và Firebase Admin SDK.
@@ -63,9 +63,9 @@ ALLOW_DEMO_TOOLS=false
 
 Khởi động lại Next.js sau khi đổi env. Không dán nội dung service-account JSON hoặc `.env.local` vào chat.
 
-## 4. Khởi tạo dữ liệu Firestore
+## 4. Khởi tạo, di chuyển & sao lưu dữ liệu Firestore (v2 Multi-Collection)
 
-Tạo state rỗng trên project mới:
+Tạo state v2 rỗng trên project mới (`hustly_meta/counters`):
 
 ```powershell
 $env:CONFIRM_INIT_EMPTY_HUSTLY_DB = "true"
@@ -73,17 +73,42 @@ npm run db:init-empty
 Remove-Item Env:\CONFIRM_INIT_EMPTY_HUSTLY_DB
 ```
 
-Chỉ chạy một lần. Script từ chối ghi đè state đang có.
+Chỉ chạy một lần. Script từ chối ghi đè nếu đã có `hustly_meta/counters` hoặc `hustly_app_state/current`.
 
-Nếu cần giữ dữ liệu demo local, trước tiên kiểm tra `data/hustly-db.json`. File có thể chứa email, IP, ID thiết bị và nội dung do người dùng nhập. Chỉ import dữ liệu đã rà soát:
+Nếu cần nhập dữ liệu từ `data/hustly-db.json` (có tùy chọn `STRIP_PII_ON_IMPORT=true` để tự động xóa IP, cảnh báo clone và email cá nhân trước khi đẩy lên Firestore):
 
 ```powershell
 $env:CONFIRM_IMPORT_HUSTLY_JSON = "true"
+$env:STRIP_PII_ON_IMPORT = "true"
 npm run db:import-json
-Remove-Item Env:\CONFIRM_IMPORT_HUSTLY_JSON
+Remove-Item Env:\CONFIRM_IMPORT_HUSTLY_JSON, Env:\STRIP_PII_ON_IMPORT
 ```
 
-Hai script trên không tự chuyển dữ liệu đang nằm trong một Supabase project cũ. Không import dữ liệu có thông tin cá nhân nếu chưa có căn cứ, sự đồng ý và mục đích lưu trữ phù hợp.
+Nếu project đã có document đơn lẻ cũ (`hustly_app_state/current`), tách sang các collection riêng v2 bằng lệnh:
+
+```powershell
+$env:CONFIRM_MIGRATE_HUSTLY_COLLECTIONS = "true"
+npm run db:migrate-collections
+Remove-Item Env:\CONFIRM_MIGRATE_HUSTLY_COLLECTIONS
+```
+
+Kiểm tra cấu hình, kết nối Firestore v2 và tài khoản Admin/BTC/Giám khảo trong Firebase Auth:
+
+```powershell
+npm run pilot:verify
+```
+
+Sao lưu toàn bộ Firestore (tạo file có SHA-256 checksum trong thư mục `backups/`) và thử khôi phục:
+
+```powershell
+npm run db:backup
+$env:CONFIRM_RESTORE_HUSTLY_BACKUP = "true"
+$env:BACKUP_FILE = "backups\<tên-file-backup>.json"
+npm run db:restore
+Remove-Item Env:\CONFIRM_RESTORE_HUSTLY_BACKUP, Env:\BACKUP_FILE
+```
+
+Hai script import/migrate không tự chuyển dữ liệu đang nằm trong một Supabase project cũ. Không import dữ liệu có thông tin cá nhân nếu chưa có căn cứ, sự đồng ý và mục đích lưu trữ phù hợp.
 
 ## 5. Tạo và cấp quyền tài khoản
 
@@ -105,12 +130,12 @@ Hai script trên không tự chuyển dữ liệu đang nằm trong một Supaba
 2. Admin tạo user Firebase đúng email đó trong Authentication.
 3. Giám khảo đăng nhập tại `/judge/login`, xác minh email rồi chấm các bài được phân công. Hệ thống đối chiếu email Firebase với danh sách giám khảo; không có quyền chỉ vì biết URL.
 
-## 6. Dữ liệu và giới hạn kiến trúc hiện tại
+## 6. Kiến trúc đa Collection Firestore v2 & Lưu ý vận hành
 
-- Trạng thái đội, ứng viên, bài nộp, phân công/chấm điểm và chat được lưu trong document `hustly_app_state/current`.
-- Cuộc thi do Admin tạo ở collection `platform_competitions`; yêu cầu hợp tác ở `sponsor_inquiries`; giới hạn tần suất ở `hustly_rate_limits`.
+- Dữ liệu đã được tách từ 1 document đơn lẻ sang các collection riêng (`hustly_meta/counters`, `hustly_teams`, `hustly_candidates`, `hustly_judges`, `hustly_submissions`, `hustly_evaluations`, `hustly_join_requests`, `hustly_suggestions`, `hustly_chat_messages`, `hustly_ip_records`, `hustly_clone_alerts`), bên cạnh `platform_competitions`, `sponsor_inquiries` và `hustly_rate_limits`.
+- Các luồng ghi tần suất cao (Chat tổng, Chấm điểm giám khảo, Gửi đề xuất, Đăng ký ứng viên) đọc/ghi trực tiếp đúng document cần thiết để loại bỏ hoàn toàn giới hạn 1 MiB của 1 document đơn lẻ và giảm tranh chấp ghi đồng thời.
 - API server dùng Firebase Admin SDK. Rules Firestore khóa toàn bộ client access; đừng mở public read/write để “sửa nhanh”.
-- Document trạng thái ứng dụng bị giới hạn 1 MiB. Code chủ động chặn ghi khi tiến gần giới hạn này. Lưu toàn bộ trạng thái trong một document cũng tạo điểm nóng ghi đồng thời; phù hợp prototype/pilot nhỏ, **chưa phải kiến trúc production tải lớn**. Trước khi tăng quy mô cần tách teams, submissions, evaluations và chat thành collection riêng, thêm backup/restore và thử tải.
+- Luôn chạy `npm run test:load` (với `TARGET_URL=https://staging-domain`) và diễn tập backup/restore trước khi mở đăng ký sự kiện đông người.
 - Lưu ý cấu hình Firestore TTL cho collection `hustly_rate_limits` nếu muốn tự dọn document cũ. TTL có thể có yêu cầu/gói riêng; việc hết hạn logic vẫn được kiểm tra trong transaction.
 - Firebase miễn phí có hạn mức và chính sách thay đổi; hosting Next.js (ví dụ Vercel) là dịch vụ riêng với giới hạn riêng. “Gói miễn phí” không đồng nghĩa không giới hạn hoặc đảm bảo uptime.
 

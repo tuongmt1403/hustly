@@ -13,8 +13,15 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/system.test.ts",
     "setup:firebase": "node scripts/configure-firebase-env.mjs",
+    "auth:verify-staff": "node --env-file=.env.local scripts/verify-staff-account.mjs",
     "db:import-json": "node --env-file=.env.local scripts/import-json-state.mjs",
-    "db:init-empty": "node --env-file=.env.local scripts/init-empty-firestore.mjs"
+    "db:init-empty": "node --env-file=.env.local scripts/init-empty-firestore.mjs",
+    "db:migrate-collections": "node --env-file=.env.local scripts/migrate-single-doc-to-collections.mjs",
+    "db:backup": "node --env-file=.env.local scripts/backup-firestore.mjs",
+    "db:restore": "node --env-file=.env.local scripts/restore-firestore.mjs",
+    "pilot:verify": "node --env-file=.env.local scripts/verify-firebase-pilot.mjs",
+    "pilot:accounts": "node --env-file=.env.local scripts/create-pilot-accounts.mjs",
+    "test:load": "node scripts/load-test-concurrency.mjs"
   },
   "dependencies": {
     "@firebase/app": "0.13.2",

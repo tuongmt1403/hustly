@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { extractServerIp } from "@/lib/server-auth";
 import { checkRequestRateLimit } from "@/lib/shared-rate-limit";
-import { withDbWrite } from "@/lib/server-db";
-import { CompetitionSuggestion } from "@/lib/types";
+import { createCompetitionSuggestionRecord } from "@/lib/server-db";
 
 export async function POST(req: NextRequest) {
   const ip = extractServerIp(req);
@@ -40,16 +39,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const suggestion = await withDbWrite((db) => {
-    const created: CompetitionSuggestion = {
-      id: `SUG-${db.nextSuggestionSeq++}`,
-      input,
-      submittedAt: new Date().toISOString(),
-      status: "pending",
-    };
-    db.suggestions.unshift(created);
-    return created;
-  });
+  const suggestion = await createCompetitionSuggestionRecord(input);
 
   return NextResponse.json({ suggestion });
 }

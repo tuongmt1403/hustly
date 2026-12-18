@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeCanonicalEmail } from "@/lib/anti-clone";
-import { getParticipantSession, isOrganizerRequest } from "@/lib/server-auth";
+import { getParticipantSession, isVerifiedOrganizerRequest } from "@/lib/server-auth";
 import { withDbWrite } from "@/lib/server-db";
 import { verifyParticipantSessionIdentity } from "@/lib/participant-identity";
+import { isParticipantTeamLeader } from "@/lib/team-authorization";
 
 export async function POST(req: NextRequest) {
-  const isOrg = isOrganizerRequest(req);
+  const isOrg = await isVerifiedOrganizerRequest(req);
   const participant = getParticipantSession(req);
   if (!isOrg && !participant) {
     return NextResponse.json(
@@ -76,6 +77,16 @@ export async function POST(req: NextRequest) {
 
     const team = db.teams.find((t) => t.id === teamId);
     if (!team) return { status: 404, error: "Không tìm thấy đội." };
+    if (
+      !isOrg &&
+      participant &&
+      !isParticipantTeamLeader(db, participant, teamId)
+    ) {
+      return {
+        status: 403,
+        error: "Chỉ trưởng nhóm mới có thể gỡ thành viên.",
+      };
+    }
     const member = team.members.find((m) => m.id === memberId);
     if (!member) return { status: 404, error: "Không tìm thấy thành viên." };
     if (member.isLeader) {

@@ -78,22 +78,25 @@ export default function AdminPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<"overview" | "competitions" | "inquiries">("overview");
+  const [competitionQuery, setCompetitionQuery] = useState("");
+  const [competitionFilter, setCompetitionFilter] = useState("all");
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [sessionRes, competitionsRes, inquiriesRes, overviewRes] = await Promise.all([
-        fetch("/api/admin/session", { cache: "no-store" }),
-        fetch("/api/admin/competitions", { cache: "no-store" }),
-        fetch("/api/admin/sponsor-inquiries", { cache: "no-store" }),
-        fetch("/api/admin/overview", { cache: "no-store" }),
-      ]);
+      const sessionRes = await fetch("/api/admin/session", { cache: "no-store" });
       const session = await readJson<{ authenticated: boolean; email: string | null }>(sessionRes);
       if (!session.authenticated) {
         window.location.assign("/admin/login");
         return;
       }
+      const [competitionsRes, inquiriesRes, overviewRes] = await Promise.all([
+        fetch("/api/admin/competitions", { cache: "no-store" }),
+        fetch("/api/admin/sponsor-inquiries", { cache: "no-store" }),
+        fetch("/api/admin/overview", { cache: "no-store" }),
+      ]);
       const competitionsData = await readJson<{ competitions: Competition[] }>(competitionsRes);
       const inquiriesData = await readJson<{ inquiries: Inquiry[] }>(inquiriesRes);
       const overviewData = await readJson<Overview>(overviewRes);
@@ -124,6 +127,22 @@ export default function AdminPage() {
     () => inquiries.filter((inquiry) => inquiry.status === "new").length,
     [inquiries]
   );
+  const filteredCompetitions = useMemo(() => {
+    const query = competitionQuery.trim().toLowerCase();
+    return competitions.filter((competition) => {
+      const matchesQuery =
+        !query ||
+        [competition.title, competition.organizer, competition.slug].some((value) =>
+          value.toLowerCase().includes(query)
+        );
+      const matchesFilter =
+        competitionFilter === "all" ||
+        (competitionFilter === "published" && competition.isPublished) ||
+        (competitionFilter === "draft" && !competition.isPublished) ||
+        competition.status === competitionFilter;
+      return matchesQuery && matchesFilter;
+    });
+  }, [competitionFilter, competitionQuery, competitions]);
 
   async function createCompetition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -226,10 +245,27 @@ export default function AdminPage() {
           </div>
         </header>
 
+        <nav aria-label="Khu vực quản trị" className="mt-8 flex flex-wrap gap-2 rounded-xl border border-[#E3E6EF] bg-white p-2">
+          {([
+            ["overview", "Tổng quan"],
+            ["competitions", "Quản lý cuộc thi"],
+            ["inquiries", `Yêu cầu hợp tác${newInquiries ? ` (${newInquiries})` : ""}`],
+          ] as const).map(([view, label]) => (
+            <button
+              className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${activeView === view ? "bg-[#3350C8] text-white" : "text-[#5A6278] hover:bg-[#F0F2F8]"}`}
+              key={view}
+              onClick={() => setActiveView(view)}
+              type="button"
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+
         {error && <p className="mt-5 rounded-lg bg-red-50 p-3 text-sm text-red-800" role="alert">{error}</p>}
         {notice && <p className="mt-5 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800" role="status">{notice}</p>}
 
-        <div className="mt-8 grid gap-4 sm:grid-cols-3">
+        {activeView === "overview" && <div className="mt-8 grid gap-4 sm:grid-cols-3">
           {[
             ["Người tham gia", overview?.activeParticipants ?? 0],
             ["Đội thi", overview?.teams ?? 0],
@@ -244,19 +280,37 @@ export default function AdminPage() {
               <p className="mt-2 text-3xl font-bold text-[#0B0F1C]">{value}</p>
             </div>
           ))}
-        </div>
+        </div>}
 
-        <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
+        {activeView === "competitions" && <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
           <section className="rounded-xl border border-[#E3E6EF] bg-white p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-[#0B0F1C]">Cuộc thi</h2>
-                <p className="mt-1 text-sm text-[#5A6278]">{publishedCount} đã xuất bản · thay đổi trạng thái để theo dõi tiến độ.</p>
+                <p className="mt-1 text-sm text-[#5A6278]">{publishedCount} đã xuất bản · chỉ hiển thị dữ liệu từ Firestore.</p>
               </div>
             </div>
+            <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_180px]">
+              <input
+                aria-label="Tìm cuộc thi"
+                className="admin-input"
+                onChange={(event) => setCompetitionQuery(event.target.value)}
+                placeholder="Tìm theo tên, đơn vị hoặc slug"
+                value={competitionQuery}
+              />
+              <select aria-label="Lọc cuộc thi" className="admin-input" onChange={(event) => setCompetitionFilter(event.target.value)} value={competitionFilter}>
+                <option value="all">Tất cả</option>
+                <option value="draft">Bản nháp</option>
+                <option value="published">Đã xuất bản</option>
+                <option value="upcoming">Sắp diễn ra</option>
+                <option value="open">Mở đăng ký</option>
+                <option value="ongoing">Đang diễn ra</option>
+                <option value="ended">Đã kết thúc</option>
+              </select>
+            </div>
             <div className="mt-5 space-y-3">
-              {competitions.length === 0 && <p className="text-sm text-[#5A6278]">Chưa có cuộc thi do Admin tạo.</p>}
-              {competitions.map((competition) => (
+              {filteredCompetitions.length === 0 && <p className="text-sm text-[#5A6278]">Không tìm thấy cuộc thi phù hợp.</p>}
+              {filteredCompetitions.map((competition) => (
                 <article className="rounded-lg border border-[#E7EAF1] p-4" key={competition.id}>
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -351,9 +405,9 @@ export default function AdminPage() {
               {busy ? "Đang tạo..." : "Lưu bản nháp"}
             </button>
           </form>
-        </div>
+        </div>}
 
-        <section className="mt-8 rounded-xl border border-[#E3E6EF] bg-white p-5">
+        {activeView === "inquiries" && <section className="mt-8 rounded-xl border border-[#E3E6EF] bg-white p-5">
           <h2 className="text-xl font-bold text-[#0B0F1C]">Yêu cầu tài trợ / hợp tác</h2>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[620px] text-left text-sm">
@@ -384,7 +438,7 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
-        </section>
+        </section>}
       </div>
     </section>
   );

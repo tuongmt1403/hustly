@@ -26,6 +26,7 @@ import {
 } from "@/lib/smart-matching";
 import { RolePillar, Team, TeamMember } from "@/lib/types";
 import { getPublishedCompetitionById } from "@/lib/published-competitions";
+import { isCompetitionDeadlinePassed } from "@/lib/competition-deadline";
 
 const VALID_ROLE_PILLARS: RolePillar[] = [
   "tech",
@@ -121,6 +122,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: "Cuộc thi này đã kết thúc — cổng đăng ký và nộp bài đã đóng." },
       { status: 400 }
+    );
+  }
+  if (isCompetitionDeadlinePassed(comp)) {
+    return NextResponse.json(
+      { error: "Đã hết hạn đăng ký cho cuộc thi này." },
+      { status: 409 }
     );
   }
 

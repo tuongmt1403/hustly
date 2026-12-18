@@ -6,13 +6,13 @@ import {
 } from "@/lib/anti-clone";
 import { extractServerIp } from "@/lib/server-auth";
 import { checkRequestRateLimit } from "@/lib/shared-rate-limit";
-import { withDbWrite } from "@/lib/server-db";
+import { upsertCandidateRecord } from "@/lib/server-db";
 import {
   defaultTribeForPillar,
   makeInitials,
   ROLE_PILLAR_META,
 } from "@/lib/smart-matching";
-import { Candidate, RolePillar, TribeId } from "@/lib/types";
+import { RolePillar, TribeId } from "@/lib/types";
 import { resolveParticipantIdentity } from "@/lib/participant-identity";
 
 const VALID_PILLARS: RolePillar[] = ["tech", "design", "business", "product"];
@@ -132,55 +132,19 @@ export async function POST(req: NextRequest) {
     ? Math.max(0, Math.min(50, Math.round(rawPast)))
     : 0;
 
-  const outcome = await withDbWrite((db) => {
-    const slug = toCandidateSlug(name);
-    const normalizedName = name.toLowerCase();
-    const universityId = normalizeUniversityId(university);
-    const initials = makeInitials(name);
-
-    const existing = db.candidates.find((candidate) =>
-      authUserId
-        ? db.candidateAuthUserIds[candidate.id] === authUserId
-        : candidate.name.trim().toLowerCase() === normalizedName ||
-          (slug.length > 0 && candidate.id === `cand-${slug}`)
-    );
-
-    if (existing) {
-      // Zero-PII: email is validated only and NEVER stored on the public Candidate record
-      existing.name = name;
-      existing.initials = initials;
-      existing.universityId = universityId;
-      existing.university = university;
-      existing.rolePillar = rolePillar;
-      existing.roleTitle = roleTitle;
-      existing.skills = skills;
-      existing.tribe = tribe;
-      existing.bioVi = bioVi;
-      existing.pastCompetitions = pastCompetitions;
-      if (authUserId) {
-        db.candidateAuthUserIds[existing.id] = authUserId;
-      }
-      return { candidate: existing, candidates: db.candidates };
-    }
-
-    const created: Candidate = {
-      id: `cand-${db.nextCandidateSeq++}`,
-      name,
-      initials,
-      universityId,
-      university,
-      rolePillar,
-      roleTitle,
-      skills,
-      tribe,
-      bioVi,
-      pastCompetitions,
-    };
-    db.candidates.unshift(created);
-    if (authUserId) {
-      db.candidateAuthUserIds[created.id] = authUserId;
-    }
-    return { candidate: created, candidates: db.candidates };
+  const outcome = await upsertCandidateRecord({
+    authUserId,
+    name,
+    initials: makeInitials(name),
+    universityId: normalizeUniversityId(university),
+    university,
+    rolePillar,
+    roleTitle,
+    skills,
+    tribe,
+    bioVi,
+    pastCompetitions,
+    slug: toCandidateSlug(name),
   });
 
   return NextResponse.json({

@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isValidEmailSyntax } from "@/lib/anti-clone";
-import { isOrganizerRequest } from "@/lib/server-auth";
+import { isVerifiedOrganizerRequest } from "@/lib/server-auth";
 import { withDbRead, withDbWrite } from "@/lib/server-db";
 
 export async function POST(req: NextRequest) {
-  if (!isOrganizerRequest(req)) {
+  if (!(await isVerifiedOrganizerRequest(req))) {
     return NextResponse.json(
       { error: "Vui lòng đăng nhập quyền BTC." },
       { status: 401 }

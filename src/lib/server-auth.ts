@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeIpAddress } from "./anti-clone";
+import { areDemoToolsEnabled } from "./demo-tools";
 
 export const ORGANIZER_COOKIE = "hustly_org_session";
 export const DEVICE_COOKIE = "hustly_device_id";
@@ -85,6 +86,32 @@ export function verifyOrganizerToken(token: string | undefined): boolean {
 export function isOrganizerRequest(req: NextRequest): boolean {
   const cookie = req.cookies.get(ORGANIZER_COOKIE)?.value;
   return verifyOrganizerToken(cookie);
+}
+
+/**
+ * Use for organizer-only API routes. The signed cookie is only a transport
+ * convenience; the Firebase session and current allowlist remain authoritative.
+ * This closes the gap where a disabled/revoked organizer could keep using an
+ * old cookie until its TTL expired.
+ */
+export async function isVerifiedOrganizerRequest(
+  req: NextRequest
+): Promise<boolean> {
+  if (!isOrganizerRequest(req)) return false;
+  try {
+    const [{ getFirebaseSession }, { isPlatformOrganizerEmail }] = await Promise.all([
+      import("./firebase/session"),
+      import("./platform-organizer"),
+    ]);
+    const identity = await getFirebaseSession(true);
+    return Boolean(
+      identity?.email &&
+        identity.email_verified === true &&
+        isPlatformOrganizerEmail(identity.email)
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function attachOrganizerCookie(res: NextResponse, token: string): void {
@@ -230,7 +257,7 @@ export function clearParticipantCookie(res: NextResponse): void {
  * development hosts or authenticated organizers, and only when not disabled.
  */
 export function isDemoToolsAllowed(req: NextRequest): boolean {
-  if (process.env.ALLOW_DEMO_TOOLS === "false") return false;
+  if (!areDemoToolsEnabled()) return false;
   const host = (req.headers.get("host") ?? "").trim().toLowerCase();
   const isLocalHost =
     host === "localhost" ||

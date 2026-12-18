@@ -16,16 +16,7 @@ import { checkRequestRateLimit } from "@/lib/shared-rate-limit";
 import { withDbRead } from "@/lib/server-db";
 import { Team } from "@/lib/types";
 import { resolveParticipantIdentity } from "@/lib/participant-identity";
-
-/**
- * Seeded team leaders mapped cleanly to their official emails so leaders of
- * seeded teams (including teams outside hosted IP records like NovaCase) can
- * authenticate and manage their rosters via signed HttpOnly sessions.
- */
-const SEEDED_LEADER_EMAILS: Record<string, string> = {
-  "M-01": "minhan.dev@gmail.com",
-  "M-03": "hoangminh.neu@gmail.com",
-};
+import { SEEDED_LEADER_EMAILS } from "@/lib/team-authorization";
 
 export async function GET(req: NextRequest) {
   const session = getParticipantSession(req);

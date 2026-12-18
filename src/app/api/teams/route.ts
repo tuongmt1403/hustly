@@ -16,7 +16,7 @@ import {
   describeUserAgent,
   extractServerIp,
   getParticipantSession,
-  isOrganizerRequest,
+  isVerifiedOrganizerRequest,
   ParticipantSession,
   resolveServerDeviceCookie,
   toPublicParticipantSession,
@@ -130,7 +130,25 @@ function computeCompetitionCounts(
 
 export async function GET(req: NextRequest) {
   try {
-    const isOrg = isOrganizerRequest(req);
+    const requestRate = await checkRequestRateLimit(
+      "public-teams-read",
+      extractServerIp(req),
+      60,
+      60_000
+    );
+    if (!requestRate.available) {
+      return NextResponse.json(
+        { error: "Dữ liệu đội thi tạm thời chưa sẵn sàng." },
+        { status: 503 }
+      );
+    }
+    if (!requestRate.allowed) {
+      return NextResponse.json(
+        { error: "Bạn xem dữ liệu quá nhanh. Vui lòng thử lại sau." },
+        { status: 429 }
+      );
+    }
+    const isOrg = await isVerifiedOrganizerRequest(req);
     let participant = getParticipantSession(req);
     let clearParticipantSession = false;
     if (!isOrg && participant) {
@@ -149,19 +167,46 @@ export async function GET(req: NextRequest) {
       }
     }
     const participantTeamId = participant?.teamId ?? null;
+    const competitionId = req.nextUrl.searchParams.get("competitionId")?.trim();
+    const requestedPage = Number(req.nextUrl.searchParams.get("page") ?? "1");
+    const requestedPageSize = Number(
+      req.nextUrl.searchParams.get("pageSize") ?? "100"
+    );
+    const page = Number.isFinite(requestedPage) && requestedPage > 0
+      ? Math.floor(requestedPage)
+      : 1;
+    const pageSize = Math.min(
+      200,
+      Math.max(
+        1,
+        Number.isFinite(requestedPageSize) ? Math.floor(requestedPageSize) : 100
+      )
+    );
 
     const data = await withDbRead((db) => {
       const counts = computeCompetitionCounts(db.chatMessages, db.teams);
+      const scopedTeams = competitionId
+        ? db.teams.filter((team) => team.competitionId === competitionId)
+        : db.teams;
+      const start = (page - 1) * pageSize;
+      const publicTeams = scopedTeams.slice(start, start + pageSize);
+      const publicCandidates = db.candidates.slice(0, 200);
       return {
-        teams: db.teams,
-        candidates: db.candidates,
+        teams: publicTeams,
+        candidates: publicCandidates,
         joinRequests: sanitizeJoinRequests(
-          db.joinRequests,
+          participant || isOrg ? db.joinRequests : [],
           isOrg,
           participantTeamId
         ),
         chatCounts: counts.chatCounts,
         recruitingTeamCounts: counts.recruitingTeamCounts,
+        pagination: {
+          page,
+          pageSize,
+          totalTeams: scopedTeams.length,
+          hasMore: start + publicTeams.length < scopedTeams.length,
+        },
       };
     });
 
@@ -301,7 +346,7 @@ export async function POST(req: NextRequest) {
 
   const deviceInfo = resolveServerDeviceCookie(req);
   const deviceLabel = describeUserAgent(req);
-  const isOrg = isOrganizerRequest(req);
+  const isOrg = await isVerifiedOrganizerRequest(req);
   const canonicalEmail = normalizeCanonicalEmail(leaderEmail);
 
   const outcome = await withDbWrite((db) => {

@@ -4,10 +4,8 @@ import { getAuthenticatedJudge } from "@/lib/judge-auth";
 import {
   isJudgeClassification,
   isJudgeScoreList,
-  isSubmissionAssignedToJudge,
 } from "@/lib/judging";
-import { withDbWrite } from "@/lib/server-db";
-import type { JudgeEvaluation } from "@/lib/types";
+import { upsertJudgeEvaluationRecord } from "@/lib/server-db";
 
 export async function POST(req: NextRequest) {
   let body: {
@@ -50,37 +48,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const result = await withDbWrite((db) => {
-      const submission = db.submissions.find(
-        (candidate) => candidate.id === submissionId
-      );
-      if (!submission) return { status: 404 as const };
-      if (!isSubmissionAssignedToJudge(submission.assignedJudgeIds, judge.id)) {
-        return { status: 403 as const };
-      }
-
-      const criteriaCount = TRACK_MAP[submission.trackId]?.criteriaVi.length;
-      if (!criteriaCount || !isJudgeScoreList(scores, criteriaCount)) {
-        return { status: 400 as const };
-      }
-
-      const evaluation: JudgeEvaluation = {
-        id: `${submission.id}:${judge.id}`,
-        submissionId: submission.id,
-        judgeId: judge.id,
-        scores,
-        classification,
-        comment,
-        updatedAt: new Date().toISOString(),
-      };
-      const existingIndex = db.evaluations.findIndex(
-        (candidate) =>
-          candidate.submissionId === submission.id &&
-          candidate.judgeId === judge.id
-      );
-      if (existingIndex === -1) db.evaluations.push(evaluation);
-      else db.evaluations[existingIndex] = evaluation;
-      return { status: 200 as const, evaluation };
+    const result = await upsertJudgeEvaluationRecord({
+      submissionId,
+      judgeId: judge.id,
+      scores,
+      classification,
+      comment,
+      criteriaCountForTrack: (trackId) => TRACK_MAP[trackId]?.criteriaVi.length,
     });
 
     if (result.status !== 200) {

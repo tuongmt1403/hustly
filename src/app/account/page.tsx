@@ -18,6 +18,14 @@ import { requestFirebasePasswordReset } from "@/lib/firebase/staff-login";
 
 type AccountMode = "login" | "signup";
 
+function getSafePostLoginPath(): string {
+  const next = new URLSearchParams(window.location.search).get("next")?.trim();
+  if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/account")) {
+    return next;
+  }
+  return "/";
+}
+
 async function establishServerSession(user: User) {
   const response = await fetch("/api/auth/session", {
     method: "POST",
@@ -98,16 +106,35 @@ function AccountPageContent() {
           password
         );
         if (!credential.user.emailVerified) {
-          await sendEmailVerification(credential.user);
-          await firebaseSignOut(auth);
-          setNotice("Email chưa xác minh. Firebase đã gửi thư xác minh mới.");
+          let verificationNotice =
+            "Email chưa xác minh. Firebase đã gửi thư xác minh mới.";
+          try {
+            await sendEmailVerification(credential.user);
+          } catch (verifyError) {
+            const verifyMessage =
+              verifyError instanceof Error
+                ? verifyError.message.toLowerCase()
+                : "";
+            if (verifyMessage.includes("auth/too-many-requests")) {
+              verificationNotice =
+                "Email chưa xác minh. Thư xác minh đã được gửi trước đó — hãy kiểm tra hộp thư (kể cả Spam) rồi đăng nhập lại.";
+            } else {
+              verificationNotice =
+                "Email chưa xác minh. Hãy kiểm tra hộp thư (kể cả Spam) hoặc đợi ít phút rồi thử lại.";
+            }
+          } finally {
+            await firebaseSignOut(auth);
+          }
+          setNotice(verificationNotice);
           setPassword("");
           return;
         }
         await establishServerSession(credential.user);
         setUser(credential.user);
         setNotice("Đăng nhập thành công.");
-        router.replace("/account");
+        const destination = getSafePostLoginPath();
+        router.replace(destination);
+        router.refresh();
       }
     } catch (authError) {
       console.error("Account authentication failed:", authError);
@@ -117,6 +144,10 @@ function AccountPageContent() {
         setError("Email hoặc mật khẩu chưa chính xác.");
       } else if (message.includes("auth/email-already-in-use")) {
         setError("Email này đã có tài khoản. Hãy đăng nhập.");
+      } else if (message.includes("auth/too-many-requests")) {
+        setError(
+          "Bạn thao tác quá nhiều lần liên tiếp. Hãy đợi 1–2 phút rồi thử lại (hoặc kiểm tra hộp thư Spam để xác minh email)."
+        );
       } else if (message.includes("auth/weak-password")) {
         setError("Mật khẩu chưa đáp ứng yêu cầu. Hãy dùng ít nhất 8 ký tự.");
       } else {
@@ -226,6 +257,12 @@ function AccountPageContent() {
                 <div className="mt-8 flex flex-wrap gap-3">
                   <Link
                     className="inline-flex items-center justify-center rounded-xl bg-[#4058D6] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#3349C2]"
+                    href="/"
+                  >
+                    Về trang chủ
+                  </Link>
+                  <Link
+                    className="inline-flex items-center justify-center rounded-xl border border-[#DDE1EC] px-4 py-2.5 text-sm font-semibold text-[#282E48] hover:bg-[#F8F9FC]"
                     href="/competitions"
                   >
                     Khám phá cuộc thi

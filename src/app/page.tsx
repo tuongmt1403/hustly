@@ -188,6 +188,45 @@ const ORGANIZER_TOOLS = [
   },
 ];
 
+const CORE_CAPABILITIES = [
+  {
+    number: "02",
+    eyebrow: "Đăng ký công bằng",
+    title: "Chống clone tài khoản",
+    description:
+      "Phát hiện một người dùng nhiều email để vào nhiều đội mà không biến trải nghiệm đăng ký thành một bài kiểm tra khó chịu.",
+    detail:
+      "Hustly đối chiếu email chuẩn hóa, thiết bị, IP và tín hiệu mạng. Trường hợp Wi‑Fi chung được đưa vào hàng chờ để BTC xem xét, không tự động kết luận oan.",
+    icon: ShieldIcon,
+    tone: "blue",
+    badge: "Email · Thiết bị · Mạng",
+  },
+  {
+    number: "03",
+    eyebrow: "Ghép đội có mục tiêu",
+    title: "Smart Matching vừa đủ",
+    description:
+      "Không dùng AI để làm mọi thứ. Hệ thống chỉ tập trung tìm đúng người có thể bù vào lỗ hổng đội hình.",
+    detail:
+      "Khi đội đang thiếu Business, Design hoặc Tech, Hustly ưu tiên ứng viên phù hợp vai trò, kỹ năng và cuộc thi thay vì đưa ra một danh sách gợi ý chung chung.",
+    icon: SparkIcon,
+    tone: "violet",
+    badge: "Thiếu vai trò · Độ phù hợp",
+  },
+  {
+    number: "04",
+    eyebrow: "Dành cho Hosted Events",
+    title: "Nộp bài theo Track",
+    description:
+      "Biến Hustly từ bảng tin cuộc thi thành không gian vận hành trọn vẹn cho những chương trình được host trực tiếp.",
+    detail:
+      "Thí sinh chọn Track, nộp bài theo một biểu mẫu thống nhất; BTC theo dõi tiến độ và tự động chia bài cho giám khảo theo chuyên môn, tải chấm và xung đột lợi ích.",
+    icon: CompassIcon,
+    tone: "mint",
+    badge: "Track · Submission · Judge",
+  },
+];
+
 const TEAM_FOCUS: Record<string, string[]> = {
   "Bach Nhan": ["Định hướng sản phẩm", "Chiến lược"],
   "Phương Huệ": ["Cộng đồng", "Sự kiện"],
@@ -499,6 +538,90 @@ export default function HomePage() {
                 </p>
               </article>
             ))}
+          </div>
+        </div>
+      </section>
+
+      <section
+        className="relative overflow-hidden border-y border-[#252E56] bg-[#111832] px-6 py-20 text-white sm:py-24"
+        id="nang-luc"
+      >
+        <div aria-hidden="true" className="pointer-events-none absolute -right-40 top-[-180px] h-[520px] w-[520px] rounded-full border border-[#9BAAFF]/10" />
+        <div aria-hidden="true" className="pointer-events-none absolute left-[-160px] bottom-[-230px] h-[480px] w-[480px] rounded-full bg-[#526BDD]/10 blur-3xl" />
+        <div className="relative mx-auto max-w-[1120px]">
+          <div className="max-w-[760px]">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#AEBBFF]">
+              Năng lực tạo khác biệt
+            </p>
+            <h2 className="mt-4 text-[clamp(2rem,4vw,3.35rem)] font-bold leading-[1.08] tracking-[-0.045em]">
+              Không chỉ đẹp ở giao diện.
+              <br />
+              Hustly giải quyết việc thật.
+            </h2>
+            <p className="mt-5 max-w-[670px] text-[14px] leading-7 text-[#C2C9E0]">
+              Ba lớp năng lực được thiết kế để giảm việc lọc tay cho BTC, giúp
+              thí sinh tìm đúng người và giữ toàn bộ quy trình Hosted Event ở một
+              nơi. Cuộc thi bên ngoài vẫn dẫn người dùng về kênh nộp bài chính
+              thức của đối tác — Hustly không nhận vơ phần vận hành đó.
+            </p>
+          </div>
+
+          <div className="mt-11 grid gap-4 lg:grid-cols-3">
+            {CORE_CAPABILITIES.map((capability) => {
+              const Icon = capability.icon;
+              const iconClass =
+                capability.tone === "violet"
+                  ? "bg-[#8E6BEA]/15 text-[#D5C5FF]"
+                  : capability.tone === "mint"
+                    ? "bg-[#6BD7A3]/15 text-[#A8F0C7]"
+                    : "bg-[#7E96FF]/15 text-[#C5D0FF]";
+
+              return (
+                <article
+                  className="group flex min-h-[355px] flex-col rounded-[22px] border border-white/[0.11] bg-white/[0.055] p-6 backdrop-blur transition duration-300 hover:-translate-y-1 hover:border-white/25 hover:bg-white/[0.09] sm:p-7"
+                  key={capability.number}
+                >
+                  <div className="flex items-start justify-between gap-4">
+                    <span className={`flex h-12 w-12 items-center justify-center rounded-[15px] ${iconClass}`}>
+                      <Icon />
+                    </span>
+                    <span className="font-display text-[12px] font-bold tracking-[0.15em] text-[#8995C5]">
+                      {capability.number}
+                    </span>
+                  </div>
+                  <p className="mt-7 text-[10px] font-bold uppercase tracking-[0.16em] text-[#9FAADB]">
+                    {capability.eyebrow}
+                  </p>
+                  <h3 className="mt-3 text-[22px] font-bold tracking-[-0.03em] text-white">
+                    {capability.title}
+                  </h3>
+                  <p className="mt-3 text-[13px] leading-7 text-[#C3C9DE]">
+                    {capability.description}
+                  </p>
+                  <div className="mt-auto border-t border-white/[0.1] pt-5">
+                    <p className="text-[12px] leading-6 text-[#9FA9C8]">
+                      {capability.detail}
+                    </p>
+                    <span className="mt-4 inline-flex rounded-full border border-white/[0.12] bg-white/[0.06] px-3 py-1.5 text-[10px] font-semibold tracking-[0.03em] text-[#D8DEFF]">
+                      {capability.badge}
+                    </span>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          <div className="mt-7 flex flex-col gap-4 rounded-[18px] border border-[#8EA1FF]/20 bg-[#667BEA]/10 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+            <div>
+              <p className="text-[13px] font-bold text-white">Một nguyên tắc vận hành</p>
+              <p className="mt-1 text-[12px] leading-6 text-[#C2C9E0]">
+                Tự động hóa phần lặp lại, giữ quyền quyết định cuối cùng cho BTC.
+              </p>
+            </div>
+            <Link className="group inline-flex shrink-0 items-center gap-2 text-[12px] font-bold text-[#D5DDFF] hover:text-white" href="/organizer">
+              Xem không gian BTC
+              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            </Link>
           </div>
         </div>
       </section>

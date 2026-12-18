@@ -15,6 +15,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 data/
+backups/
 public/images/sky.jpg
 .firebase/
 firebase-debug.log

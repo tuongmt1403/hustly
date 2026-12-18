@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { areDemoToolsEnabled } from "@/lib/demo-tools";
 import { normalizeUniversityId } from "@/lib/anti-clone";
 import { assignJudgesForSubmission } from "@/lib/judge-balancer";
 import { INITIAL_COMPETITIONS } from "@/lib/mock-data";
-import { isOrganizerRequest } from "@/lib/server-auth";
+import { isVerifiedOrganizerRequest } from "@/lib/server-auth";
 import { withDbWrite } from "@/lib/server-db";
 import { TrackId, TrackSubmission } from "@/lib/types";
 
@@ -26,13 +27,13 @@ const SIM_TITLES: Record<TrackId, string[]> = {
 };
 
 export async function POST(req: NextRequest) {
-  if (!isOrganizerRequest(req)) {
+  if (!(await isVerifiedOrganizerRequest(req))) {
     return NextResponse.json(
       { error: "Vui lòng đăng nhập quyền BTC." },
       { status: 401 }
     );
   }
-  if (process.env.ALLOW_DEMO_TOOLS === "false") {
+  if (!areDemoToolsEnabled()) {
     return NextResponse.json(
       { error: "Công cụ mô phỏng bị tắt trên môi trường production." },
       { status: 403 }
