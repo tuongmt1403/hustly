@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import Image from "next/image";
 import { useOrganizerSummary } from "@/lib/store";
 
 const STUDENT_NAV_LINKS = [
@@ -14,46 +15,14 @@ const STUDENT_NAV_LINKS = [
 
 function BrandEmblem() {
   return (
-    <svg
-      width="28"
-      height="28"
-      viewBox="0 0 28 28"
-      fill="none"
+    <Image
+      src="/images/hustly-logo-v2.png"
+      alt=""
       aria-hidden="true"
-      className="shrink-0 transition-transform duration-200 group-hover:scale-[1.03]"
-    >
-      <defs>
-        <linearGradient
-          id="hustly-nav-badge"
-          x1="2"
-          y1="2"
-          x2="26"
-          y2="26"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop stopColor="#4A6CF7" />
-          <stop offset="1" stopColor="#1E3394" />
-        </linearGradient>
-      </defs>
-      <rect
-        x="1"
-        y="1"
-        width="26"
-        height="26"
-        rx="7.5"
-        fill="url(#hustly-nav-badge)"
-        stroke="rgba(255,255,255,0.28)"
-        strokeWidth="1"
-      />
-      <path
-        d="M8.5 8.5V19.5M19.5 11.5V19.5M8.5 15.2L17.4 10.6"
-        stroke="#FFFFFF"
-        strokeWidth="2.1"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="19.5" cy="8.2" r="1.8" fill="#B7C8FF" />
-    </svg>
+      width={1112}
+      height={647}
+      className="h-9 w-[54px] shrink-0 object-contain drop-shadow-[0_0_8px_rgba(151,69,255,0.75)] transition-transform duration-200 group-hover:scale-[1.03]"
+    />
   );
 }
 

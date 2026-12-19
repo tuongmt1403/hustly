@@ -247,7 +247,7 @@ export default function HomePage() {
           <div className="absolute inset-0 bg-[linear-gradient(rgba(18,30,74,0.025)_1px,transparent_1px),linear-gradient(90deg,rgba(18,30,74,0.025)_1px,transparent_1px)] bg-[size:48px_48px] [mask-image:linear-gradient(to_bottom,black,transparent_78%)]" />
         </div>
 
-        <div className="mx-auto grid min-h-[650px] max-w-[1200px] items-center gap-14 px-6 pb-20 pt-16 lg:grid-cols-[1.03fr_0.97fr] lg:gap-10 lg:px-8 lg:pb-24 lg:pt-20">
+        <div className="mx-auto grid min-h-[760px] max-w-[1540px] items-center gap-10 px-6 pb-16 pt-14 lg:grid-cols-[minmax(0,2fr)_minmax(360px,1fr)] lg:gap-6 lg:px-10 lg:pb-20 lg:pt-16">
           <div className="relative z-10">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#DDE3F8] bg-white/80 px-3.5 py-2 text-[12px] font-semibold tracking-[0.02em] text-[#344BA8] shadow-[0_3px_12px_rgba(27,45,103,0.06)] backdrop-blur">
               <span className="flex h-2 w-2 rounded-full bg-[#657CF3] ring-4 ring-[#657CF3]/10" />
@@ -315,14 +315,21 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="home-hero-art relative mx-auto w-full max-w-[560px] lg:ml-auto">
+          <div className="home-hero-art relative mx-auto w-full max-w-[540px] lg:ml-auto">
             <div className="absolute -left-8 top-12 h-32 w-32 rounded-full bg-[#A9B6FF]/30 blur-3xl" />
             <div className="absolute -bottom-8 right-4 h-40 w-40 rounded-full bg-[#C7AEFF]/30 blur-3xl" />
-            <div className="home-spaceship pointer-events-none absolute inset-x-0 top-0 z-0">
-              <SpaceshipIllustration />
+            <div className="home-logo-stage relative z-10 mx-auto w-full max-w-[580px]">
+              <Image
+                alt="Logo Hustly — bệ phóng đưa ý tưởng và đội ngũ vươn xa"
+                className="home-logo-image h-auto w-full"
+                height={647}
+                priority
+                src="/images/hustly-logo-v2.png"
+                width={1112}
+              />
             </div>
-
-            <div className="home-product-preview relative z-10 rounded-[26px] border border-white bg-white/85 p-2.5 shadow-[0_32px_90px_-36px_rgba(29,40,101,0.38)] ring-1 ring-[#E9EBF4] backdrop-blur">
+              {/*
+              <div className="home-product-preview relative z-10 rounded-[26px] border border-white bg-white/85 p-2.5 shadow-[0_32px_90px_-36px_rgba(29,40,101,0.38)] ring-1 ring-[#E9EBF4] backdrop-blur">
               <div className="overflow-hidden rounded-[19px] border border-[#E8EAF2] bg-[#F8F9FC]">
                 <div className="flex items-center justify-between border-b border-[#E9EBF2] bg-white px-5 py-4">
                   <div className="flex items-center gap-2.5">
@@ -450,14 +457,9 @@ export default function HomePage() {
                   Minh họa hành trình trải nghiệm trên hustly.space
                 </div>
               </div>
-            </div>
+              </div>
+              */}
 
-            <div className="absolute -bottom-5 -left-4 hidden items-center gap-2 rounded-xl border border-white bg-white px-3.5 py-2.5 text-[11px] font-semibold text-[#3A4262] shadow-[0_10px_34px_-14px_rgba(24,37,93,0.3)] sm:flex">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#EAF7F0] text-[#2E8A60]">
-                <ShieldIcon />
-              </span>
-              Công cụ cho cả thí sinh &amp; BTC
-            </div>
           </div>
         </div>
 

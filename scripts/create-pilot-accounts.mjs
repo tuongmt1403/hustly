@@ -62,11 +62,11 @@ for (const account of accounts) {
         email: account.email,
         title: "Pilot Judge",
         organization: "Hustly QA",
-        affiliation_university_id: "pilot",
-        affiliation_university: "Pilot QA",
+        affiliationUniversityId: "pilot",
+        affiliationUniversity: "Pilot QA",
         tracks: ["ai-tech", "edtech", "fintech", "social-impact"],
-        mentored_team_ids: [],
-        max_capacity: 20,
+        mentoredTeamIds: [],
+        maxCapacity: 20,
       },
       { merge: true }
     );

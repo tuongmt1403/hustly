@@ -686,9 +686,17 @@ summary.faq-summary::-webkit-details-marker {
   border-color: rgba(182, 199, 255, 0.14);
   background-color: #050817;
   background-image:
-    linear-gradient(90deg, rgba(5, 8, 23, 0.94) 0%, rgba(5, 8, 23, 0.82) 48%, rgba(5, 8, 23, 0.48) 100%),
-    url("/images/sky.svg");
-  background-position: center, center 56%;
+    radial-gradient(ellipse at 76% 42%, rgba(137, 35, 255, 0.48), transparent 35%),
+    radial-gradient(ellipse at 89% 70%, rgba(31, 83, 255, 0.31), transparent 32%),
+    radial-gradient(1.5px 1.5px at 48% 18%, rgba(255,255,255,.9) 50%, transparent 100%),
+    radial-gradient(1px 1px at 56% 31%, rgba(204,185,255,.9) 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 69% 21%, rgba(255,255,255,.8) 50%, transparent 100%),
+    radial-gradient(1px 1px at 83% 13%, rgba(220,205,255,.8) 50%, transparent 100%),
+    radial-gradient(1px 1px at 95% 38%, rgba(255,255,255,.8) 50%, transparent 100%),
+    linear-gradient(90deg, rgba(4, 5, 26, 0.92) 0%, rgba(4, 5, 26, 0.76) 46%, rgba(4, 5, 26, 0.2) 100%),
+    url("/images/sky.jpg");
+  background-position: center, center, center, center, center, center, center, center, center, center 62%;
+  background-repeat: no-repeat;
   background-size: cover;
 }
 
@@ -713,14 +721,19 @@ summary.faq-summary::-webkit-details-marker {
 
 .home-hero h1 {
   color: #f6f7ff;
+  font-size: clamp(3.35rem, 6.2vw, 6rem);
 }
 
 .home-hero h1 span {
   color: #91a8ff;
+  background: linear-gradient(100deg, #c052ff 0%, #8878ff 48%, #4bc9ff 100%);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .home-hero h1 svg path {
-  stroke: #9c8bff;
+  stroke: #a66bff;
+  filter: drop-shadow(0 0 5px rgba(178, 63, 255, 0.8));
 }
 
 .home-hero > div > div:first-child > p {
@@ -747,11 +760,92 @@ summary.faq-summary::-webkit-details-marker {
 }
 
 .home-hero-art {
-  padding-top: 210px;
+  isolation: isolate;
+  padding-top: 0;
+}
+
+.home-hero-art::before,
+.home-hero-art::after {
+  position: absolute;
+  z-index: -1;
+  content: "";
+  width: 142%;
+  height: 66%;
+  right: -31%;
+  top: 27%;
+  border: 1px solid rgba(151, 67, 255, 0.72);
+  border-radius: 50%;
+  transform: rotate(-25deg);
+  box-shadow: 0 0 22px rgba(145, 49, 255, 0.46), inset 0 0 18px rgba(145, 49, 255, 0.1);
+  pointer-events: none;
+}
+
+.home-hero-art::after {
+  width: 165%;
+  height: 75%;
+  right: -43%;
+  top: 37%;
+  border-color: rgba(56, 170, 255, 0.68);
+  box-shadow: 0 0 20px rgba(42, 147, 255, 0.62);
 }
 
 .home-spaceship {
-  filter: drop-shadow(0 10px 40px rgba(78, 105, 242, 0.14));
+  filter: drop-shadow(0 0 18px rgba(120, 55, 255, 0.65)) drop-shadow(0 0 42px rgba(25, 110, 255, 0.38));
+}
+
+.home-logo-stage {
+  filter: none;
+}
+
+.home-logo-image {
+  display: block;
+}
+
+.home-hero > div:last-child {
+  border-color: rgba(176, 145, 255, 0.22);
+  background: rgba(7, 8, 32, 0.68);
+  backdrop-filter: blur(12px);
+}
+
+.home-hero > div:last-child > div > div {
+  color: #d1d6f2;
+}
+
+.home-hero > div:last-child > div > div > span {
+  background: rgba(152, 96, 255, 0.2);
+  color: #d5bbff;
+}
+
+.home-hero a.group {
+  background: linear-gradient(105deg, #9b28ef 0%, #5929e8 56%, #293df0 100%);
+  box-shadow: 0 10px 30px -10px rgba(135, 40, 255, 0.75);
+}
+
+.home-hero a.group:hover {
+  background: linear-gradient(105deg, #b340ff 0%, #7139f5 56%, #3e56ff 100%);
+}
+
+.dark-surface nav a[aria-current="page"] {
+  background: linear-gradient(110deg, rgba(159, 55, 255, 0.86), rgba(73, 48, 204, 0.88));
+  box-shadow: 0 0 20px rgba(135, 43, 255, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.home-hero > div[aria-hidden="true"] > div:nth-child(3) {
+  background-image: none;
+}
+
+@media (max-width: 767px) {
+  .home-hero {
+    background-position: center, center, center, 58% bottom;
+  }
+
+  .home-logo-stage {
+    max-width: 460px;
+  }
+
+  .home-hero h1 span {
+    white-space: normal;
+  }
 }
 
 .home-product-preview {

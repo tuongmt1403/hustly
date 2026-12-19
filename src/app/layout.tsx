@@ -24,6 +24,7 @@ export const metadata: Metadata = {
   title: "hustly.space — Tìm cuộc thi, ghép đồng đội, làm sản phẩm thật",
   description:
     "hustly.space giúp học sinh, sinh viên Việt Nam tìm cuộc thi, ghép đồng đội bù kỹ năng và thi đấu thực chiến.",
+  icons: { icon: "/icon.png", shortcut: "/icon.png", apple: "/icon.png" },
 };
 
 export default function RootLayout({
@@ -45,6 +46,11 @@ export default function RootLayout({
         </a>
         <PlatformProvider>
           <div className="flex min-h-screen flex-col">
+            {process.env.NEXT_PUBLIC_DEMO_MODE === "true" ? (
+              <div className="bg-amber-300 px-4 py-2 text-center text-xs font-bold text-amber-950 sm:text-sm">
+                DEMO · Môi trường thử nghiệm — dữ liệu minh họa, không dùng dữ liệu thật.
+              </div>
+            ) : null}
             <Navbar />
             <main id="main-content" className="flex-1">
               {children}
